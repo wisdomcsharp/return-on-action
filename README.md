@@ -33,7 +33,7 @@ Next.js, React and TypeScript in front; a Python agent behind it, built with **L
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt uvicorn
 npm install
-cp .env.example .env      # optional: add OPENAI_API_KEY to switch on the AI steps
+cp .env.example .env.local   # optional: add OPENAI_API_KEY to switch on the AI steps
 npm run dev               # web on :3000, agent API on :8000
 ```
 
@@ -50,3 +50,9 @@ npm run eval
 - The sample data is for a fictional company.
 - Defaults are official UK figures where they exist (DESNZ energy prices and solar costs and output, UK ETS carbon price, Green Book discount rate, a government-funded heat pump field trial). Other figures come from Carbon Trust guidance or are labelled as estimates.
 - Every action shows where each figure comes from (Official UK data / Industry guide / Estimate), and any figure can be corrected in the app.
+
+## Deploy on Vercel
+
+1. Push this repo to GitHub and import it in Vercel.
+2. In the Vercel project: **Settings → Environment Variables**, add `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`).
+3. Deploy. The key stays in Vercel and is only read by the server-side agent; it is never sent to the browser.

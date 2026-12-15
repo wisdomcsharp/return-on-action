@@ -5,6 +5,16 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
+# Local runs: read OPENAI_API_KEY etc. from .env.local or .env (both git-ignored). On Vercel the
+# project's environment variables are used instead. Values already set in the environment win.
+for _name in (".env.local", ".env"):
+    _path = pathlib.Path(__file__).resolve().parent.parent / _name
+    if _path.exists():
+        for _line in _path.read_text().splitlines():
+            _k, _sep, _v = _line.partition("=")
+            if _sep and _k.strip() and not _k.strip().startswith("#"):
+                os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
+
 from fastapi import Body, FastAPI, HTTPException  # noqa: E402
 
 from agent import llm  # noqa: E402
