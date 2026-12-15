@@ -8,8 +8,10 @@ type Evidence = { id: string; label: string; value: number; unit: string; formul
 type Action = {
   id: string; type: string; name: string; site: string; capex: number; annual_saving: number; npv: number; tonnes: number;
   payback_years: number | null; cost_per_tonne: number | null; selected: boolean; pinned: "on" | "off" | null;
-  why: string; risk: string; ev: string; assumption: string;
+  why: string; risk: string; ev: string; assumption: string; evidence?: EvidenceNote[];
 };
+type EvidenceNote = { what: string; value: string; basis: "official" | "industry" | "estimate"; note: string; source: string; url: string };
+const BASIS: Record<string, string> = { official: "Official UK data", industry: "Industry guide", estimate: "Estimate" };
 type Feedback = { type: "reject"; action: string; label: string; reason?: string } | { type: "set"; key: string; value: number; reason?: string };
 type Result = {
   sites: any[]; issues: { level: string; text: string; source: Source }[]; baseline: any; actions: any[]; library: Record<string, any>;
@@ -22,7 +24,7 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 2; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 3; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
@@ -550,6 +552,15 @@ function Monthly({ site, b }: { site: string; b: any }) {
   );
 }
 
+// The weakest of the two figures that drive the result (saving and cost) sets the badge.
+function strength(ev: EvidenceNote[]) {
+  const key = ev.slice(0, 2).map((e) => e.basis);
+  return key.every((b) => b === "official") ? "official" : key.some((b) => b === "official" || b === "industry") ? "industry" : "estimate";
+}
+function strengthLabel(ev: EvidenceNote[]) {
+  return { official: "Sourced", industry: "Partly sourced", estimate: "Estimate" }[strength(ev)];
+}
+
 function ActionRow({ a, colour, max, lib, onToggle, onEv, onReject, onTune }: {
   a: Action; colour: string; max: number; lib: any; onToggle: () => void; onEv: () => void; onReject: (r: string) => void; onTune: (changes: [string, number][], r: string) => void;
 }) {
@@ -564,7 +575,7 @@ function ActionRow({ a, colour, max, lib, onToggle, onEv, onReject, onTune }: {
       <div className="arow-main">
         <button className={`toggle ${a.selected ? "on" : ""}`} onClick={onToggle} aria-label={a.selected ? "Remove from plan" : "Add to plan"}>{a.selected ? "✓" : ""}</button>
         <button className="aname" onClick={() => setOpenRow(!openRow)}>
-          <b>{a.name}</b>
+          <b>{a.name}{a.evidence?.length ? <span className={`strength ${strength(a.evidence)}`} title="How well the key figures are backed">{strengthLabel(a.evidence)}</span> : null}</b>
           <small><i style={{ background: colour }} />{a.site}{a.pinned ? " · set by you" : a.selected ? "" : a.npv <= 0 ? " · costs more than it saves" : " · doesn’t fit the budget"}</small>
         </button>
         <div className="npv">
@@ -579,7 +590,17 @@ function ActionRow({ a, colour, max, lib, onToggle, onEv, onReject, onTune }: {
         <div className="arow-more">
           <p>{a.why}</p>
           <p className="risk">⚠ {a.risk}</p>
-          <p className="assume">{a.assumption}</p>
+          {a.evidence?.length ? (
+            <div className="evid">
+              <div className="evid-h">Where these numbers come from</div>
+              {a.evidence.map((e, i) => (
+                <div key={i} className="evid-row">
+                  <span className={`basis ${e.basis}`}>{BASIS[e.basis]}</span>
+                  <span className="evid-what"><b>{e.what}: {e.value}</b><small>{e.note}{e.source ? <> · {e.url ? <a href={e.url} target="_blank" rel="noreferrer">{e.source}</a> : e.source}</> : null}</small></span>
+                </div>
+              ))}
+            </div>
+          ) : <p className="assume">{a.assumption}</p>}
           {mode === "reject" && (
             <div className="tune">
               <label>Why isn’t this right for us?<input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. roof due for replacement" /></label>

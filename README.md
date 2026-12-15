@@ -48,4 +48,5 @@ npm run eval
 ## Notes
 
 - The sample data is for a fictional company.
-- Action costs and savings are typical UK assumptions. They're shown on every card and can be edited in the app.
+- Defaults are official UK figures where they exist (DESNZ energy prices and solar costs and output, UK ETS carbon price, Green Book discount rate, a government-funded heat pump field trial). Other figures come from Carbon Trust guidance or are labelled as estimates.
+- Every action shows where each figure comes from (Official UK data / Industry guide / Estimate), and any figure can be corrected in the app.

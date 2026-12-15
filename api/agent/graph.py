@@ -179,7 +179,7 @@ def recommend(state: State) -> State:
             note, inputs=ev_inputs, sources=[{"file": a["source"]}])
         actions.append({"id": id_, "type": type_, "name": a["name"], "site": site["name"], "capex": round(capex),
                         "life_years": a["life_years"], "d_elec_kwh": d_elec, "d_gas_kwh": d_gas, "premium": premium,
-                        "t_location": t_loc, "t_market": t_mkt, "assumption": a["source"], "ev": f"act:{id_}"})
+                        "t_location": t_loc, "t_market": t_mkt, "assumption": a["source"], "evidence": a.get("evidence", []), "ev": f"act:{id_}"})
 
     for s in state["sites"]:
         b = state["baseline"]["sites"][s["name"]]
