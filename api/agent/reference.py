@@ -17,13 +17,32 @@ FACTORS = {
     },
 }
 
+# UK averages from official sources, so a report starts from defensible numbers. The UI shows each source
+# and a company's own bill prices can replace the averages in one click.
 DEFAULT_ASSUMPTIONS = {
-    "elec_price": None,        # £/kWh — None means "derive from the bills"
-    "gas_price": None,         # £/kWh — None means "derive from the bills"
-    "carbon_price": 0.0,       # £/tCO2e internal carbon price
-    "discount_rate": 0.08,     # for NPV
+    "elec_price": 0.2451,      # £/kWh
+    "gas_price": 0.0528,       # £/kWh
+    "carbon_price": 49.41,     # £/tCO2e
+    "discount_rate": 0.03,     # real, for NPV
     "horizon_years": 10,
     "budget": 250000.0,        # £ capex available
+}
+
+ASSUMPTION_SOURCES = {
+    "elec_price": {"label": "Average UK business electricity price, Q2 2026, incl. Climate Change Levy",
+                   "source": "DESNZ Quarterly Energy Prices, Sept 2026 (tables 3.4.1–3.4.2)",
+                   "url": "https://www.gov.uk/government/statistics/quarterly-energy-prices-september-2026"},
+    "gas_price": {"label": "Average UK business gas price, Q2 2026, incl. Climate Change Levy",
+                  "source": "DESNZ Quarterly Energy Prices, Sept 2026 (tables 3.4.1–3.4.2)",
+                  "url": "https://www.gov.uk/government/statistics/quarterly-energy-prices-september-2026"},
+    "carbon_price": {"label": "UK Emissions Trading Scheme carbon price for 2026, used as a shadow price",
+                     "source": "UK ETS carbon price determination 2026 (GOV.UK)",
+                     "url": "https://www.gov.uk/government/publications/determinations-of-the-uk-ets-carbon-price/uk-ets-carbon-price-for-use-in-civil-penalties-2026"},
+    "discount_rate": {"label": "HM Treasury Green Book discount rate (public-sector standard; many firms use 6–10%)",
+                      "source": "HM Treasury Green Book, discounting guidance 2026",
+                      "url": "https://www.gov.uk/government/publications/green-book-supplementary-guidance-discounting"},
+    "horizon_years": {"label": "Appraisal period; each action is counted for its own working life up to this", "source": "", "url": ""},
+    "budget": {"label": "Capital you have to spend this round", "source": "", "url": ""},
 }
 
 # Action library. Each action says where it applies and how it changes energy use.
@@ -74,10 +93,10 @@ ACTIONS = {
         "source": "Assumption: 0.18 kWp/m², 850 kWh/kWp/yr (UK), £950/kWp, capped at 70% of site demand",
     },
     "tariff": {
-        "name": "Renewable (REGO-backed) electricity tariff",
+        "name": "Green electricity tariff",
         "applies": "All sites",
         "premium_per_kwh": 0.008,
         "life_years": 1,
-        "source": "Assumption: +0.8p/kWh premium. Cuts market-based Scope 2 only — not location-based emissions or cost",
+        "source": "Assumption: +0.8p/kWh premium. Lowers reported (market-based) electricity emissions only; the energy used and the grid's emissions are unchanged",
     },
 }

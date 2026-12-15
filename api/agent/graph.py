@@ -215,7 +215,7 @@ def recommend(state: State) -> State:
                 f"{kwp:,.0f} kWp (roof allows {s['roof'] * a['kwp_per_m2']:,.0f}; sized to ≤{a['max_share_of_demand']:.0%} of demand) × {a['yield_kwh_per_kwp']:.0f} kWh/kWp = {gen:,.0f} kWh/yr",
                 [b["electricity"]["ev_kwh"]])
         a = lib["tariff"]
-        add("tariff", s, 0, 0, 0, f"{e:,.0f} kWh on a REGO-backed tariff: market-based Scope 2 to zero, +{a['premium_per_kwh']*100:.1f}p/kWh",
+        add("tariff", s, 0, 0, 0, f"{e:,.0f} kWh switched to a green tariff: reported emissions near zero, costs +{a['premium_per_kwh']*100:.1f}p/kWh",
             [b["electricity"]["ev_t"]], premium=e * a["premium_per_kwh"])
 
     # AI adds the judgement a spreadsheet can't: why each action fits this site, and what could go wrong.
@@ -252,7 +252,7 @@ def _why(a, state):
         "destrat": f"Warm air rises in a {s['area']:,.0f} m² warehouse; fans push it back down to where people work.",
         "controls": f"{s['name']} is {s['tenure'].lower()}, so the quick wins are in how the building is run.",
         "solar": f"{s['name']} has {s['roof']:,.0f} m² of usable roof and daytime demand.",
-        "tariff": "No capital needed and it removes market-based Scope 2 straight away.",
+        "tariff": "No capital needed, and your reported electricity emissions drop to near zero straight away.",
     }[a["type"]]
 
 
@@ -263,7 +263,7 @@ def _risk(a, state):
         "destrat": "Savings depend on ceiling height and how often doors are left open.",
         "controls": "Needs the landlord's and facilities team's cooperation.",
         "solar": "Roof condition and grid-connection (DNO) approval.",
-        "tariff": "Does not cut physical emissions; check the REGOs match supply (additionality).",
+        "tariff": "It lowers the emissions you report, not the energy you use or what the grid emits. Check each kWh is backed by a renewable certificate (REGO), and prefer a supplier that funds new wind or solar.",
     }[a["type"]]
 
 

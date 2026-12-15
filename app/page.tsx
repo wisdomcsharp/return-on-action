@@ -17,10 +17,12 @@ type Result = {
   trace: { node: string; summary: string; mode: string }[]; learned: string[]; assumptions: any; ai: boolean; model: string | null;
 };
 type Pins = { include: string[]; exclude: string[] };
-type Report = { id: string; name: string; created: string; files: Record<string, string>; result: Result; assume: any; pins: Pins };
+type Report = { v?: number; id: string; name: string; created: string; files: Record<string, string>; result: Result; assume: any; pins: Pins };
+type Meta = { defaults: Record<string, number>; sources: Record<string, { label: string; source: string; url: string }> };
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
+const VERSION = 2; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
@@ -63,6 +65,7 @@ export default function App() {
   const [memory, setMemory] = useState<Feedback[]>([]);
   const [route, setRoute] = useState<Route>({ page: "list" });
   const [error, setError] = useState("");
+  const [meta, setMeta] = useState<Meta | null>(null);
 
   const save = useCallback((next: Report[]) => {
     setReports(next);
@@ -70,6 +73,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    fetch("/api/assumptions").then((r) => r.json()).then(setMeta).catch(() => { /* panel falls back to no sources */ });
     const onHash = () => setRoute(parseRoute());
     onHash(); window.addEventListener("hashchange", onHash);
     let mem: Feedback[] = [];
@@ -77,12 +81,20 @@ export default function App() {
     setMemory(mem);
     let saved: Report[] = [];
     try { saved = JSON.parse(localStorage.getItem(REPORTS_KEY) || "[]"); } catch { /* start empty */ }
-    if (saved.length) setReports(saved);
+    if (saved.length && saved.every((r) => r.v === VERSION)) setReports(saved);
+    else if (saved.length) {
+      // Older reports: re-run the agent on their own files with today's defaults and wording; names and dates stay.
+      Promise.all(saved.map(async (r) => {
+        if (r.v === VERSION) return r;
+        const result: Result = await post("/api/analyse", { files: r.files, feedback: mem });
+        return { ...r, v: VERSION, result, assume: result.assumptions, pins: { include: [], exclude: [] } };
+      })).then(save).catch((e) => { setReports(saved); setError(`Couldn’t refresh older reports: ${e.message || e}`); });
+    }
     else {
       // First visit: a finished sample report is already there, so there is something to click straight away.
       fetch("/api/sample").then((r) => r.json()).then(async ({ files }) => {
         const result: Result = await post("/api/analyse", { files, feedback: mem });
-        save([{ id: "sample", name: "Sample company · 3 UK sites", created: new Date().toISOString(), files, result, assume: result.assumptions, pins: { include: [], exclude: [] } }]);
+        save([{ v: VERSION, id: "sample", name: "Sample company · 3 UK sites", created: new Date().toISOString(), files, result, assume: result.assumptions, pins: { include: [], exclude: [] } }]);
       }).catch((e) => setError(`Couldn’t reach the agent: ${e.message || e}. Is it running? (npm run dev)`));
     }
     return () => window.removeEventListener("hashchange", onHash);
@@ -97,7 +109,7 @@ export default function App() {
 
   const create = async (name: string, files: Record<string, string>) => {
     const result: Result = await post("/api/analyse", { files, feedback: memory });
-    const r: Report = { id: Math.random().toString(36).slice(2, 9), name, created: new Date().toISOString(), files, result, assume: result.assumptions, pins: { include: [], exclude: [] } };
+    const r: Report = { v: VERSION, id: Math.random().toString(36).slice(2, 9), name, created: new Date().toISOString(), files, result, assume: result.assumptions, pins: { include: [], exclude: [] } };
     save([r, ...(reports || [])]);
     go(`#/r/${r.id}`);
   };
@@ -117,7 +129,7 @@ export default function App() {
 
       {error && <div className="wrap"><div className="alert">{error}</div></div>}
       {route.page === "new" && <Create onCreate={create} onCancel={() => go("#/")} />}
-      {route.page === "report" && current && <ReportView key={current.id} report={current} memory={memory} remember={remember} onChange={update} />}
+      {route.page === "report" && current && <ReportView key={current.id} report={current} meta={meta} memory={memory} remember={remember} onChange={update} />}
       {route.page === "report" && reports && !current && <div className="wrap"><div className="alert">That report isn’t on this device. <button className="link" onClick={() => go("#/")}>See all reports</button></div></div>}
       {route.page === "list" && (reports ? <List reports={reports} onDelete={(id) => save(reports.filter((r) => r.id !== id))} /> : !error && <Loading />)}
     </>
@@ -270,7 +282,7 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
 
 type View = "data" | "plan" | "report";
 
-function ReportView({ report, memory, remember, onChange }: { report: Report; memory: Feedback[]; remember: (m: Feedback[]) => void; onChange: (r: Report) => void }) {
+function ReportView({ report, meta, memory, remember, onChange }: { report: Report; meta: Meta | null; memory: Feedback[]; remember: (m: Feedback[]) => void; onChange: (r: Report) => void }) {
   const [view, setView] = useState<View>("plan");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<{ ev?: string; source?: Source; title?: string } | null>(null);
@@ -315,7 +327,8 @@ function ReportView({ report, memory, remember, onChange }: { report: Report; me
   const siteColour = (name: string) => SITE_COLOURS[result.sites.findIndex((s) => s.name === name) % SITE_COLOURS.length];
   const after = result.baseline.total_t - p.tonnes;
   const fixes = result.issues.filter((i) => i.level !== "error").length;
-  const overBudget = p.capex > p.budget;
+  // Rows keep the order the agent first found them in, so nothing jumps while you drag a slider.
+  const order = result.actions.map((a: any) => a.id);
 
   return (
     <div className="wrap">
@@ -345,14 +358,10 @@ function ReportView({ report, memory, remember, onChange }: { report: Report; me
 
       {view === "plan" && (
         <section className="card">
-          <div className="budget">
-            <div><div className="label">Budget</div><div className="budget-val">{gbp(assume.budget)}</div></div>
-            <input type="range" min={0} max={600000} step={10000} value={assume.budget} onChange={(e) => replan({ ...assume, budget: Number(e.target.value) })} />
-            <div className={`spend ${overBudget ? "over" : ""}`}>{gbp(p.capex)} used{overBudget ? " · over budget" : ""}</div>
-          </div>
+          <Assumptions assume={assume} meta={meta} bills={result.baseline.prices} used={p.capex} onChange={(a) => replan(a)} />
           <div className="hint-row">Tick or untick any action. The plan updates instantly. Click a name for the reasoning.</div>
           <div className="list">
-            {[...result.scenario.actions].sort((a, b) => b.npv - a.npv || a.id.localeCompare(b.id)).map((a) => (
+            {[...result.scenario.actions].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map((a) => (
               <ActionRow key={a.id} a={a} colour={siteColour(a.site)} max={Math.max(...result.scenario.actions.map((x) => Math.abs(x.npv)))}
                 lib={result.library[a.type]} onToggle={() => toggle(a)} onEv={() => setOpen({ ev: a.ev })}
                 onReject={(reason) => teach([...memory, { type: "reject", action: a.id, label: `${a.name} at ${a.site}`, reason }])}
@@ -360,15 +369,6 @@ function ReportView({ report, memory, remember, onChange }: { report: Report; me
                   ...changes.map(([k, v]) => ({ type: "set" as const, key: `${a.type}.${k}`, value: v, reason }))])} />
             ))}
           </div>
-          <details className="more">
-            <summary>More assumptions</summary>
-            <div className="sliders">
-              <Slider label="Electricity price" value={assume.elec_price} min={0.12} max={0.45} step={0.005} show={(v) => `${(v * 100).toFixed(1)}p/kWh`} onChange={(v) => replan({ ...assume, elec_price: v })} />
-              <Slider label="Gas price" value={assume.gas_price} min={0.03} max={0.15} step={0.002} show={(v) => `${(v * 100).toFixed(1)}p/kWh`} onChange={(v) => replan({ ...assume, gas_price: v })} />
-              <Slider label="Internal carbon price" value={assume.carbon_price} min={0} max={250} step={5} show={(v) => `£${v}/t`} onChange={(v) => replan({ ...assume, carbon_price: v })} />
-              <Slider label="Horizon" value={assume.horizon_years} min={3} max={20} step={1} show={(v) => `${v} yrs`} onChange={(v) => replan({ ...assume, horizon_years: v })} />
-            </div>
-          </details>
           {memory.length > 0 && (
             <div className="learned">
               <b>Remembered from you</b>
@@ -452,6 +452,53 @@ function ReportView({ report, memory, remember, onChange }: { report: Report; me
   );
 }
 
+const SLIDERS: { key: string; label: string; min: number; max: number; step: number; show: (v: number) => string }[] = [
+  { key: "elec_price", label: "Electricity price", min: 0.12, max: 0.45, step: 0.0001, show: (v) => `${(v * 100).toFixed(2)}p/kWh` },
+  { key: "gas_price", label: "Gas price", min: 0.03, max: 0.15, step: 0.0001, show: (v) => `${(v * 100).toFixed(2)}p/kWh` },
+  { key: "carbon_price", label: "Carbon price", min: 0, max: 250, step: 0.01, show: (v) => `£${v.toFixed(v % 1 ? 2 : 0)}/t` },
+  { key: "discount_rate", label: "Discount rate", min: 0, max: 0.15, step: 0.005, show: (v) => `${(v * 100).toFixed(1)}%` },
+  { key: "horizon_years", label: "Horizon", min: 3, max: 25, step: 1, show: (v) => `${v} yrs` },
+];
+
+function Assumptions({ assume, meta, bills, used, onChange }: { assume: any; meta: Meta | null; bills: Record<string, number>; used: number; onChange: (a: any) => void }) {
+  const d = meta?.defaults;
+  const changed = d ? ["budget", ...SLIDERS.map((x) => x.key)].filter((k) => Math.abs((assume[k] ?? 0) - (d[k] ?? 0)) > 1e-9) : [];
+  const billPrice: Record<string, number> = { elec_price: bills.electricity, gas_price: bills.gas };
+  return (
+    <div className="assume-panel">
+      <div className="ap-head">
+        <div className="budget">
+          <div><div className="label">Budget</div><div className="budget-val">{gbp(assume.budget)}</div></div>
+          <input type="range" min={0} max={600000} step={10000} value={assume.budget} onChange={(e) => onChange({ ...assume, budget: Number(e.target.value) })} />
+          <div className={`spend ${used > assume.budget ? "over" : ""}`}>{gbp(used)} used{used > assume.budget ? " · over budget" : ""}</div>
+        </div>
+      </div>
+      <div className="ap-sub">
+        <span className="label">Assumptions</span>
+        <span className="ap-note">{changed.length ? `${changed.length} changed from the UK defaults` : "UK averages from official sources"}</span>
+        <span className="grow" />
+        {d && changed.length > 0 && <button className="btn small" onClick={() => onChange({ ...assume, ...d })}>↺ Reset to UK defaults</button>}
+      </div>
+      <div className="sliders">
+        {SLIDERS.map((x) => {
+          const src = meta?.sources[x.key], isDefault = d && Math.abs(assume[x.key] - d[x.key]) < 1e-9, bill = billPrice[x.key];
+          return (
+            <div className="slider" key={x.key}>
+              <label>{x.label}<b className={isDefault ? "" : "edited"}>{x.show(assume[x.key])}</b></label>
+              <input type="range" min={x.min} max={x.max} step={x.step} value={assume[x.key]} onChange={(e) => onChange({ ...assume, [x.key]: Number(e.target.value) })} />
+              <small className="src-line">
+                {isDefault ? (src?.url ? <a href={src.url} target="_blank" rel="noreferrer" title={src.label}>{src.source || src.label}</a> : src?.label)
+                  : <>Changed · UK default {d ? x.show(d[x.key]) : "—"}</>}
+                {bill ? <> · <button className="link" onClick={() => onChange({ ...assume, [x.key]: bill })}>use your bills ({x.show(bill)})</button></> : null}
+              </small>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function Stat({ big, small, accent }: { big: string; small: string; accent?: boolean }) {
   return <div className={`stat ${accent ? "accent" : ""}`}><b>{big}</b><span>{small}</span></div>;
 }
@@ -477,15 +524,6 @@ function BeforeAfter({ before, after }: { before: number; after: number }) {
 function Ev({ ev, id, open }: { ev: Record<string, Evidence>; id: string; open: (o: any) => void }) {
   const e = ev[id];
   return e ? <button className={`ev ${e.confidence < 0.8 ? "low" : ""}`} onClick={() => open({ ev: id })}>{fmt(e)}</button> : <>–</>;
-}
-
-function Slider({ label, value, min, max, step, show, onChange }: { label: string; value: number; min: number; max: number; step: number; show: (v: number) => string; onChange: (v: number) => void }) {
-  return (
-    <div className="slider">
-      <label>{label}<b>{show(value)}</b></label>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} />
-    </div>
-  );
 }
 
 function Monthly({ site, b }: { site: string; b: any }) {

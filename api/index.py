@@ -29,6 +29,12 @@ def sample():
     return {"files": sample_files()}
 
 
+@app.get("/api/assumptions")
+def assumptions():
+    from agent.reference import ASSUMPTION_SOURCES, DEFAULT_ASSUMPTIONS
+    return {"defaults": DEFAULT_ASSUMPTIONS, "sources": ASSUMPTION_SOURCES}
+
+
 @app.post("/api/analyse")
 def analyse(body: dict = Body(default={})):
     files = body.get("files") or sample_files()
