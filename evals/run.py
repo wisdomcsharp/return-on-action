@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "api"))
 from agent import llm  # noqa: E402
 from agent.clean import canonical_site, extract_readings_offline, parse_period  # noqa: E402
 from agent.finance import simulate  # noqa: E402
-from agent.graph import run  # noqa: E402
+from agent.graph import numbers_ok, run  # noqa: E402
 
 SITES = ["London HQ", "Manchester Office", "Leeds Warehouse"]
 FILES = {p.name: p.read_text() for p in (ROOT / "data" / "sample").iterdir() if p.suffix in (".csv", ".txt")}
@@ -76,6 +76,26 @@ text = " ".join([r["brief"]["headline"], r["brief"]["summary"], *r["brief"]["poi
 nums = {float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*\.?\d*", text)}
 stray = [n for n in nums if not any(abs(n - float(a)) <= max(1, 0.02 * abs(float(a))) for a in allowed if a is not None)]
 check("every number in the brief comes from the data", not stray, f"unexplained: {stray}")
+
+print("Every figure can be seen and changed")
+missing = [(a["id"], e["what"]) for a in r["scenario"]["actions"] for e in a.get("evidence", []) if not isinstance(e.get("value"), (int, float))]
+check("every figure behind an action has a live, editable value", not missing, missing)
+check("every action shows where its numbers come from", all(a.get("evidence") for a in r["scenario"]["actions"]))
+bad_notes = [e["note"] for a in r["scenario"]["actions"] for e in a["evidence"] if re.search(r"\breplace with\b|\bcheck the\b", e["note"], re.I)]
+check("no note tells you to do something without a field to do it in", not bad_notes, bad_notes)
+q = run(FILES, [{"type": "quote", "action": "led:Leeds Warehouse", "value": 60000}])
+led = next(a for a in q["scenario"]["actions"] if a["id"] == "led:Leeds Warehouse")
+check("a site quote replaces the estimated cost", led["capex"] == 60000 and any(e.get("quote") == 60000 for e in led["evidence"]))
+t = run(FILES, [{"type": "set", "key": "led.lighting_share.Warehouse", "value": 0.4}])
+led2 = next(a for a in t["scenario"]["actions"] if a["id"] == "led:Leeds Warehouse")
+led_mcr = next(a for a in t["scenario"]["actions"] if a["id"] == "led:Manchester Office")
+check("a figure set for warehouses changes warehouses only",
+      led2["evidence"][1]["value"] == 0.4 and led2["evidence"][1]["basis"] == "yours" and led_mcr["evidence"][1]["value"] == 0.2)
+
+print("AI text is checked, not trusted")
+check("accepts numbers that are in the data", numbers_ok("Costs £15,600 and pays back in 2.3 years", [15600, 2.3]))
+check("rejects a number that is not in the data", not numbers_ok("Saves £99,999 a year", [15600, 2.3]))
+check("accepts a share written as a percentage", numbers_ok("cuts 15% of emissions", [0.15]))
 
 print(f"\n{sum(results)}/{len(results)} passed · {mode}" + (f" · {llm.model()}" if llm.enabled() else ""))
 sys.exit(0 if all(results) else 1)

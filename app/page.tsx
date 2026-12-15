@@ -10,9 +10,31 @@ type Action = {
   payback_years: number | null; cost_per_tonne: number | null; selected: boolean; pinned: "on" | "off" | null;
   why: string; risk: string; ev: string; assumption: string; evidence?: EvidenceNote[];
 };
-type EvidenceNote = { what: string; value: string; basis: "official" | "industry" | "estimate"; note: string; source: string; url: string };
-const BASIS: Record<string, string> = { official: "Official UK data", industry: "Industry guide", estimate: "Estimate" };
-type Feedback = { type: "reject"; action: string; label: string; reason?: string } | { type: "set"; key: string; value: number; reason?: string };
+type EvidenceNote = {
+  what: string; param: string; unit: string; value: number; basis: "official" | "industry" | "estimate" | "yours";
+  note: string; source: string; url: string; quote?: number | null;
+};
+const BASIS: Record<string, string> = { official: "Official UK data", industry: "Industry guide", estimate: "Estimate", yours: "Your figure" };
+type Feedback =
+  | { type: "reject"; action: string; label: string; reason?: string }
+  | { type: "set"; key: string; value: number; label?: string; shown?: string; reason?: string }
+  | { type: "quote"; action: string; value: number; label?: string; reason?: string };
+
+// How each kind of figure is shown and typed: percentages as %, pence as p, everything else as is.
+const UNITS: Record<string, { scale: number; pre?: string; post: string; dp: number }> = {
+  pct: { scale: 100, post: "%", dp: 1 },
+  gbp_m2: { scale: 1, pre: "£", post: " per m²", dp: 2 },
+  gbp_kw: { scale: 1, pre: "£", post: " per kW", dp: 0 },
+  kwh_kw: { scale: 1, post: " kWh per kW a year", dp: 0 },
+  kw_m2: { scale: 1, post: " kW per m²", dp: 3 },
+  years: { scale: 1, post: " years", dp: 0 },
+  ratio: { scale: 1, post: "", dp: 2 },
+  p_kwh: { scale: 100, post: "p per kWh", dp: 2 },
+};
+const showUnit = (v: number, unit: string) => {
+  const u = UNITS[unit] || { scale: 1, post: "", dp: 2 };
+  return `${u.pre || ""}${num(v * u.scale, Number.isInteger(v * u.scale) ? 0 : u.dp)}${u.post}`;
+};
 type Result = {
   sites: any[]; issues: { level: string; text: string; source: Source }[]; baseline: any; actions: any[]; library: Record<string, any>;
   scenario: { actions: Action[]; portfolio: any }; brief: any; evidence: Record<string, Evidence>;
@@ -24,7 +46,7 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 3; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 5; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
@@ -365,17 +387,21 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
           <div className="list">
             {[...result.scenario.actions].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map((a) => (
               <ActionRow key={a.id} a={a} colour={siteColour(a.site)} max={Math.max(...result.scenario.actions.map((x) => Math.abs(x.npv)))}
-                lib={result.library[a.type]} onToggle={() => toggle(a)} onEv={() => setOpen({ ev: a.ev })}
+                onToggle={() => toggle(a)} onEv={() => setOpen({ ev: a.ev })}
                 onReject={(reason) => teach([...memory, { type: "reject", action: a.id, label: `${a.name} at ${a.site}`, reason }])}
-                onTune={(changes, reason) => teach([...memory.filter((m) => !(m.type === "set" && changes.some(([k]) => m.key === `${a.type}.${k}`))),
-                  ...changes.map(([k, v]) => ({ type: "set" as const, key: `${a.type}.${k}`, value: v, reason }))])} />
+                onTune={(sets, quote, reason) => {
+                  const keys = sets.map((x) => x.key);
+                  const kept = memory.filter((m) => !(m.type === "set" && keys.includes(m.key)) && !(m.type === "quote" && quote !== undefined && m.action === a.id));
+                  teach([...kept, ...sets.map((x) => ({ type: "set" as const, ...x, reason })),
+                    ...(quote ? [{ type: "quote" as const, action: a.id, value: quote, label: `${a.name} at ${a.site}`, reason }] : [])]);
+                }} />
             ))}
           </div>
           {memory.length > 0 && (
             <div className="learned">
               <b>Remembered from you</b>
               {memory.map((m, i) => (
-                <span key={i} className="mem">{m.type === "reject" ? `Skip ${m.label}` : `${m.key.replace(".", " ").replace(/_/g, " ")} = ${m.value}`}
+                <span key={i} className="mem">{m.type === "reject" ? `Skip ${m.label}` : m.type === "quote" ? `Quote: ${m.label} = ${gbp(m.value)}` : `${m.label || m.key} = ${m.shown ?? m.value}`}
                   <button aria-label="Forget" onClick={() => teach(memory.filter((_, j) => j !== i))}>×</button></span>
               ))}
             </div>
@@ -435,10 +461,14 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
             <thead><tr><th>Action</th><th>Site</th><th className="r">Cost</th><th className="r">Saves / yr</th><th className="r">Payback</th><th className="r">CO2e / yr</th></tr></thead>
             <tbody>
               {result.scenario.actions.filter((a) => a.selected).sort((a, b) => b.npv - a.npv).map((a) => (
-                <tr key={a.id}><td>{a.name}</td><td>{a.site}</td><td className="r">{gbp(a.capex)}</td><td className="r">{gbp(a.annual_saving)}</td><td className="r">{a.payback_years ?? "—"} yrs</td><td className="r">{num(a.tonnes)} t</td></tr>
+                <tr key={a.id}><td>{a.name}</td><td>{a.site}</td><td className="r">{gbp(a.capex)}</td><td className={`r ${a.annual_saving < 0 ? "cost" : ""}`}>{a.annual_saving < 0 ? `Costs ${gbp(-a.annual_saving)}` : gbp(a.annual_saving)}</td><td className="r">{a.payback_years ? `${a.payback_years} yrs` : "—"}</td><td className="r">{num(a.tonnes)} t{a.type === "tariff" ? "*" : ""}</td></tr>
               ))}
             </tbody>
           </table>
+          {result.scenario.actions.some((a) => a.selected && a.type === "tariff") && (
+            <p className="footnote">* Green tariffs cost extra each year and cut reported emissions only, not the energy used. They are in the plan
+              because the {`£${num(assume.carbon_price, 2)}`}/t carbon price values those reported tonnes at more than the extra cost. Set the carbon price to £0 to leave them out.</p>
+          )}
           {result.brief.risks?.length ? <><h4>Risks</h4><ul>{result.brief.risks.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></> : null}
           <div className="decision">Decision needed: {result.brief.decision}</div>
           <div className="row no-print" style={{ marginTop: 16 }}>
@@ -561,28 +591,48 @@ function strengthLabel(ev: EvidenceNote[]) {
   return { official: "Sourced", industry: "Partly sourced", estimate: "Estimate" }[strength(ev)];
 }
 
-function ActionRow({ a, colour, max, lib, onToggle, onEv, onReject, onTune }: {
-  a: Action; colour: string; max: number; lib: any; onToggle: () => void; onEv: () => void; onReject: (r: string) => void; onTune: (changes: [string, number][], r: string) => void;
+function ActionRow({ a, colour, max, onToggle, onEv, onReject, onTune }: {
+  a: Action; colour: string; max: number; onToggle: () => void; onEv: () => void; onReject: (r: string) => void;
+  onTune: (sets: { key: string; value: number; label: string; shown: string }[], quote: number | null | undefined, reason: string) => void;
 }) {
   const [openRow, setOpenRow] = useState(false);
   const [mode, setMode] = useState<"" | "reject" | "tune">("");
   const [reason, setReason] = useState("");
-  const params = useMemo(() => Object.entries(lib || {}).filter(([, v]) => typeof v === "number") as [string, number][], [lib]);
-  const [vals, setVals] = useState<Record<string, number>>(() => Object.fromEntries(params));
+  const ev = a.evidence || [];
+  const shown = (e: EvidenceNote) => +(e.value * (UNITS[e.unit]?.scale || 1)).toFixed(4);
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const costRow = ev.find((e) => e.param.startsWith("capex"));
+  const [quote, setQuote] = useState("");
+  const startTune = () => {
+    setVals(Object.fromEntries(ev.map((e) => [e.param, String(shown(e))])));
+    setQuote(costRow?.quote ? String(costRow.quote) : ""); setReason(""); setMode("tune");
+  };
+  const save = () => {
+    const sets = ev.filter((e) => vals[e.param] !== "" && Number(vals[e.param]) !== shown(e) && !Number.isNaN(Number(vals[e.param])))
+      .map((e) => {
+        const value = Number(vals[e.param]) / (UNITS[e.unit]?.scale || 1);
+        return { key: `${a.type}.${e.param}`, value, shown: showUnit(value, e.unit),
+          label: `${a.name}: ${e.what.toLowerCase()}` + (e.param.includes(".") ? ` (${e.param.split(".")[1].toLowerCase()}s)` : "") };
+      });
+    const q = quote.trim() === "" ? (costRow?.quote ? null : undefined) : Number(quote.replace(/[£,\s]/g, ""));
+    // null = the quote box was emptied, so drop the old quote; undefined = no quote either way.
+    if (sets.length || q !== undefined) onTune(sets, q, reason);
+    setMode("");
+  };
   const w = Math.max(3, (Math.abs(a.npv) / (max || 1)) * 100);
   return (
     <div className={`arow ${a.selected ? "sel" : ""}`}>
       <div className="arow-main">
         <button className={`toggle ${a.selected ? "on" : ""}`} onClick={onToggle} aria-label={a.selected ? "Remove from plan" : "Add to plan"}>{a.selected ? "✓" : ""}</button>
         <button className="aname" onClick={() => setOpenRow(!openRow)}>
-          <b>{a.name}{a.evidence?.length ? <span className={`strength ${strength(a.evidence)}`} title="How well the key figures are backed">{strengthLabel(a.evidence)}</span> : null}</b>
+          <b>{a.name}{ev.length ? <span className={`strength ${strength(ev)}`} title="How well the key figures are backed">{strengthLabel(ev)}</span> : null}</b>
           <small><i style={{ background: colour }} />{a.site}{a.pinned ? " · set by you" : a.selected ? "" : a.npv <= 0 ? " · costs more than it saves" : " · doesn’t fit the budget"}</small>
         </button>
         <div className="npv">
           <div className="npv-track"><i className={a.npv >= 0 ? "pos" : "neg"} style={{ width: `${w}%` }} /></div>
           <span>{gbpk(a.npv)} <small>net</small></span>
         </div>
-        <div className="kv"><b>{gbpk(a.capex)}</b><small>cost</small></div>
+        <div className="kv"><b>{gbpk(a.capex)}</b><small>{costRow?.quote ? "quoted" : "cost"}</small></div>
         <div className="kv"><b>{a.payback_years ? `${a.payback_years}y` : "—"}</b><small>payback</small></div>
         <div className="kv"><b><button className="ev" onClick={onEv}>{num(a.tonnes)}</button>t</b><small>{a.type === "tariff" ? "on paper" : "CO2e/yr"}</small></div>
       </div>
@@ -590,31 +640,44 @@ function ActionRow({ a, colour, max, lib, onToggle, onEv, onReject, onTune }: {
         <div className="arow-more">
           <p>{a.why}</p>
           <p className="risk">⚠ {a.risk}</p>
-          {a.evidence?.length ? (
+          {ev.length > 0 && (
             <div className="evid">
-              <div className="evid-h">Where these numbers come from</div>
-              {a.evidence.map((e, i) => (
-                <div key={i} className="evid-row">
+              <div className="evid-h">{mode === "tune" ? "Change any figure. It is remembered for every report." : "Where these numbers come from"}</div>
+              {ev.map((e) => (
+                <div key={e.param} className="evid-row">
                   <span className={`basis ${e.basis}`}>{BASIS[e.basis]}</span>
-                  <span className="evid-what"><b>{e.what}: {e.value}</b><small>{e.note}{e.source ? <> · {e.url ? <a href={e.url} target="_blank" rel="noreferrer">{e.source}</a> : e.source}</> : null}</small></span>
+                  <span className="evid-what">
+                    {mode === "tune" ? (
+                      <label className="evid-edit">{e.what}
+                        <span className="unit-input">{UNITS[e.unit]?.pre && <i>{UNITS[e.unit].pre}</i>}
+                          <input inputMode="decimal" value={vals[e.param] ?? ""} onChange={(x) => setVals({ ...vals, [e.param]: x.target.value })} />
+                          <i>{(UNITS[e.unit]?.post || "").trim()}</i></span>
+                      </label>
+                    ) : <b>{e.what}: {showUnit(e.value, e.unit)}{e.quote ? <> · <span className="quoted">your quote {gbp(e.quote)} for this site</span></> : null}</b>}
+                    <small>{e.note}{e.source ? <> · {e.url ? <a href={e.url} target="_blank" rel="noreferrer">{e.source}</a> : e.source}</> : null}</small>
+                    {mode === "tune" && e === costRow && (
+                      <label className="evid-edit quote-edit">Or this site’s quote (total)
+                        <span className="unit-input"><i>£</i><input inputMode="decimal" placeholder={`e.g. ${num(a.capex)}`} value={quote} onChange={(x) => setQuote(x.target.value)} /></span>
+                      </label>
+                    )}
+                  </span>
                 </div>
               ))}
+              {mode === "tune" && (
+                <div className="tune">
+                  <label>Why (optional)<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. installer quote from Acme, May 2026" /></label>
+                  <div className="row"><button className="btn primary" onClick={save}>Save and re-plan</button><button className="btn" onClick={() => setMode("")}>Cancel</button></div>
+                </div>
+              )}
             </div>
-          ) : <p className="assume">{a.assumption}</p>}
+          )}
           {mode === "reject" && (
             <div className="tune">
               <label>Why isn’t this right for us?<input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. roof due for replacement" /></label>
               <div className="row"><button className="btn primary" onClick={() => onReject(reason)}>Remember and re-plan</button><button className="btn" onClick={() => setMode("")}>Cancel</button></div>
             </div>
           )}
-          {mode === "tune" && (
-            <div className="tune">
-              {params.map(([k]) => <label key={k}>{k.replace(/_/g, " ")}<input type="number" step="any" value={vals[k]} onChange={(e) => setVals({ ...vals, [k]: Number(e.target.value) })} /></label>)}
-              <label>Why (optional)<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. installer quote" /></label>
-              <div className="row"><button className="btn primary" onClick={() => onTune(params.filter(([k, v]) => vals[k] !== v).map(([k]) => [k, vals[k]]), reason)}>Save and re-plan</button><button className="btn" onClick={() => setMode("")}>Cancel</button></div>
-            </div>
-          )}
-          {!mode && <div className="row"><button className="btn" onClick={() => setMode("tune")}>Correct the numbers</button><button className="btn" onClick={() => setMode("reject")}>Not for us</button></div>}
+          {!mode && <div className="row"><button className="btn" onClick={startTune}>Correct the numbers</button><button className="btn" onClick={() => setMode("reject")}>Not for us</button></div>}
         </div>
       )}
     </div>

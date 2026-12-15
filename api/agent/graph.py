@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import Any, Dict, List, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -153,12 +154,18 @@ def footprint(state: State) -> State:
 # 3. Recommend: candidate actions from the site facts, shaped by what the user taught it before.
 def recommend(state: State) -> State:
     lib = copy.deepcopy(ACTIONS)
-    learned, rejected = [], set()
+    learned, rejected, yours, quotes = [], set(), {}, {}
     for fb in state.get("feedback") or []:
         if fb.get("type") == "set":
-            group, key = fb["key"].split(".", 1)
-            lib[group][key] = fb["value"]
-            learned.append(f"Using {lib[group]['name']} {key.replace('_', ' ')} = {fb['value']}" + (f" ({fb['reason']})" if fb.get("reason") else ""))
+            group, path = fb["key"].split(".", 1)
+            if group not in lib:
+                continue
+            _put(lib[group], path, float(fb["value"]))
+            yours[(group, path)] = fb.get("reason") or ""
+            learned.append(f"Using {fb.get('label') or lib[group]['name'] + ' ' + path} = {fb['value']}" + (f" ({fb['reason']})" if fb.get("reason") else ""))
+        elif fb.get("type") == "quote":
+            quotes[fb["action"]] = (float(fb["value"]), fb.get("reason") or "")
+            learned.append(f"Quote for {fb.get('label', fb['action'])}: £{float(fb['value']):,.0f}" + (f" ({fb['reason']})" if fb.get("reason") else ""))
         elif fb.get("type") == "reject":
             rejected.add(fb["action"])
             learned.append(f"Not proposing “{fb.get('label', fb['action'])}”" + (f": {fb['reason']}" if fb.get("reason") else ""))
@@ -170,6 +177,10 @@ def recommend(state: State) -> State:
         if id_ in rejected:
             return
         a = lib[type_]
+        quote = quotes.get(id_)
+        if quote:
+            capex = quote[0]
+        evidence = _evidence(type_, a, site, yours, quote)
         t_loc = -(d_elec * FACTORS["electricity"]["kg_per_kwh"] + d_gas * FACTORS["gas"]["kg_per_kwh"]) / 1000
         t_mkt = t_loc
         if type_ == "tariff":
@@ -179,7 +190,7 @@ def recommend(state: State) -> State:
             note, inputs=ev_inputs, sources=[{"file": a["source"]}])
         actions.append({"id": id_, "type": type_, "name": a["name"], "site": site["name"], "capex": round(capex),
                         "life_years": a["life_years"], "d_elec_kwh": d_elec, "d_gas_kwh": d_gas, "premium": premium,
-                        "t_location": t_loc, "t_market": t_mkt, "assumption": a["source"], "evidence": a.get("evidence", []), "ev": f"act:{id_}"})
+                        "t_location": t_loc, "t_market": t_mkt, "assumption": a["source"], "evidence": evidence, "quoted": bool(quote), "ev": f"act:{id_}"})
 
     for s in state["sites"]:
         b = state["baseline"]["sites"][s["name"]]
@@ -224,20 +235,72 @@ def recommend(state: State) -> State:
     if llm.enabled():
         notes = llm.json_call(
             "You are a pragmatic sustainability engineer. For each proposed action, write one short sentence on why it "
-            "fits this specific site and one short sentence on the main risk or dependency. Use only the facts given. "
+            "fits this specific site and one short sentence on the main risk or dependency. Use only the facts given and "
+            "write no number that is not in them. Risks are real-world steps (surveys, approvals, people), never "
+            "instructions about this software. "
             'Reply as JSON: {"notes":{"<action id>":{"why":"...","risk":"..."}}}',
             json.dumps({"sites": state["sites"], "actions": [{k: a[k] for k in ("id", "name", "site", "capex")} for a in actions]}))
         if notes and isinstance(notes.get("notes"), dict):
             mode = "ai"
     for a in actions:
         n = (notes or {}).get("notes", {}).get(a["id"]) if notes else None
-        a["why"] = (n or {}).get("why") or _why(a, state)
-        a["risk"] = (n or {}).get("risk") or _risk(a, state)
+        allowed = _site_numbers(_site(state, a["site"])) + [a["capex"]]
+        why, risk = (n or {}).get("why"), (n or {}).get("risk")
+        a["why"] = why if why and numbers_ok(why, allowed) else _why(a, state)
+        a["risk"] = risk if risk and numbers_ok(risk, allowed) else _risk(a, state)
 
     state.update(actions=actions, learned=learned, library=lib)
     _trace(state, "recommend", f"Proposed {len(actions)} actions across {len(state['sites'])} sites" +
            (f"; applied {len(learned)} thing{'s' if len(learned) != 1 else ''} you taught it" if learned else "") + ".", mode)
     return state
+
+
+def _get(d, path):
+    for k in path.split("."):
+        d = d[k]
+    return d
+
+
+def _put(d, path, value):
+    keys = path.split(".")
+    for k in keys[:-1]:
+        d = d[k]
+    d[keys[-1]] = value
+
+
+def _evidence(type_, a, site, yours, quote):
+    """The figures behind one action at one site, with today's values and who set them."""
+    out = []
+    for e in a.get("evidence", []):
+        path = e["param"].replace("{type}", site["type"])
+        row = {**e, "param": path, "value": _get(a, path)}
+        if (type_, path) in yours:
+            row.update(basis="yours", note="Set by you" + (f": {yours[(type_, path)]}" if yours[(type_, path)] else "") + ". Applies to every report.", source="", url="")
+        if path.startswith("capex"):
+            row["quote"] = quote[0] if quote else None
+            if quote:
+                row.update(basis="yours", note="Your quote for this site" + (f": {quote[1]}" if quote[1] else "") + ".", source="", url="")
+        out.append(row)
+    return out
+
+
+# AI text is checked, not trusted: any number it writes must already be in the facts it was given.
+_NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
+
+
+def numbers_ok(text: str, allowed) -> bool:
+    vals = [abs(float(v)) for v in allowed if isinstance(v, (int, float))]
+    for m in _NUM.findall(text or ""):
+        n = float(m.replace(",", ""))
+        if n <= 10 and n == int(n):
+            continue  # small counts and list numbers ("3 actions", "2 sites") are fine
+        if not any(abs(n - v) <= max(1, 0.02 * v) or abs(n - v * 100) <= 1 for v in vals):
+            return False
+    return True
+
+
+def _site_numbers(site):
+    return [v for v in site.values() if isinstance(v, (int, float))] + [float(x) for x in re.findall(r"\d{4}", str(site))]
 
 
 def _site(state, name):
@@ -299,12 +362,21 @@ def make_brief(scenario: Dict, total_t: float, assumptions: Dict, ai: bool = Tru
     if ai and llm.enabled():
         out = llm.json_call(
             "You write one-page sustainability business cases for a UK board. Plain English, no jargon, every number "
-            "taken from the data given (never invent one). Reply as JSON: "
+            "taken from the data given (never invent one, never compute a new one). Do not mention this software or "
+            "tell the reader to click or enter anything. Reply as JSON: "
             '{"headline":"...","summary":"2 sentences","points":["3-4 bullets"],"risks":["2 bullets"],"decision":"the one decision you need"}',
             json.dumps({"baseline_tCO2e": round(total_t), "portfolio": p, "assumptions": assumptions,
                         "actions": [{k: a[k] for k in ("name", "site", "capex", "annual_saving", "tonnes", "payback_years", "npv", "risk")} for a in sel]}))
         if out and out.get("headline"):
-            return out, "ai"
+            allowed = [total_t, p["capex"], p["annual_saving"], p["npv"], p["tonnes"], p["share_of_baseline"], p["budget"],
+                       p.get("market_tonnes", 0), assumptions["horizon_years"], len(p["ids"])]
+            for a in sel:
+                allowed += [a["capex"], a["annual_saving"], a["tonnes"], a["npv"], a["payback_years"] or 0]
+            text = " ".join([str(out.get("headline", "")), str(out.get("summary", "")), *map(str, out.get("points", [])),
+                             *map(str, out.get("risks", [])), str(out.get("decision", ""))])
+            if numbers_ok(text, allowed):
+                return out, "ai"
+            print("[llm] brief had a number not in the data; using the rules version")
     best = max(sel, key=lambda a: a["npv"], default=None)
     return {
         "headline": f"£{p['capex']:,} cuts emissions {p['share_of_baseline']:.0%} and saves £{p['annual_saving']:,} a year",
