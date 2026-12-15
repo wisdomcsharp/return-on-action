@@ -4,6 +4,14 @@ An agent that turns messy sustainability data into a board-ready business case, 
 
 It answers three questions: **what should we do next, what's the impact, and what's the return**, financially and environmentally.
 
+## How it works for a user
+
+1. **Reports list.** Every report is one row with its headline numbers. A finished sample report is there on first visit.
+2. **+ Create report.** Drag in as many files as you like: bill exports from any number of suppliers, a sites list, and notes or emails. Files are recognised by their columns, not their names, and common column names (Location, Consumption, Amount…) are understood.
+3. **The report opens finished.** The answer is at the top (invest → saved → emissions → net value). Tick actions in or out and everything updates.
+
+Reports are kept in the browser (no database in this demo).
+
 ## What it does
 
 1. **Ingest:** reads energy bills, a sites register and a free-text email. It fixes site names, mixed date formats and units, duplicates, a 10× meter typo and an estimated bill, and pulls missing readings out of the email. Each fix is listed with a confidence score.

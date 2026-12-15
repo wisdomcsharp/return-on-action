@@ -15,7 +15,7 @@ from typing import Any, Dict, List, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from . import llm
-from .clean import MONTH_NAMES, clean_bills, extract_readings_offline, read_csv, unit_prices
+from .clean import MONTH_NAMES, classify, clean_bills, extract_readings_offline, read_csv, unit_prices
 from .finance import simulate
 from .reference import ACTIONS, DEFAULT_ASSUMPTIONS, FACTORS
 
@@ -48,19 +48,34 @@ def _trace(state: State, node: str, summary: str, mode: str):
 
 
 # 1. Ingest: read the sites, clean the bills, and pull readings out of free text.
+class MissingInput(ValueError):
+    """The upload is missing something the agent cannot work without."""
+
+
+def _num(v) -> float:
+    try:
+        return float(str(v or 0).replace(",", "").strip() or 0)
+    except ValueError:
+        return 0.0
+
+
 def ingest(state: State) -> State:
-    files = state["files"]
-    sites = [{"name": r["Site"].strip(), "type": r["Type"], "area": float(r["Floor area (m2)"]),
-              "heating": r["Heating"], "lighting": r["Lighting"], "tenure": r["Tenure"],
-              "roof": float(r["Usable roof (m2)"] or 0), "notes": r.get("Notes", "")}
-             for r in read_csv(files["sites.csv"])]
+    site_files, bill_files, note_files, unknown = classify(state["files"])
+    if not site_files:
+        raise MissingInput("Add a sites list: a CSV with at least Site and Floor area columns (plus Heating, Lighting, Tenure and roof area if you have them).")
+    if not bill_files:
+        raise MissingInput("Add at least one energy bill export: a CSV with Site, Period and Usage (or Cost) columns.")
+    sites = [{"name": r["Site"].strip(), "type": r.get("Type", "office") or "office", "area": _num(r.get("Floor area (m2)")),
+              "heating": r.get("Heating", ""), "lighting": r.get("Lighting", ""), "tenure": r.get("Tenure", ""),
+              "roof": _num(r.get("Usable roof (m2)")), "notes": r.get("Notes", "")}
+             for _, text in site_files for r in read_csv(text) if r.get("Site", "").strip()]
     names = [s["name"] for s in sites]
-    records, issues = clean_bills(files["energy_bills.csv"], names)
+    records, issues = clean_bills(bill_files, names)
+    for f in unknown:
+        issues.append({"level": "error", "text": f"{f}: not a sites list or a bill export I recognise, skipped", "source": {"file": f}})
 
     mode = "rules"
-    for fname, text in files.items():
-        if not fname.endswith(".txt"):
-            continue
+    for fname, text in note_files.items():
         found = None
         if llm.enabled():
             out = llm.json_call(

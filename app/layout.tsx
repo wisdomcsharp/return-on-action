@@ -1,5 +1,9 @@
 import "./globals.css";
 import type { ReactNode } from "react";
+import { Instrument_Serif, Inter } from "next/font/google";
+
+const serif = Instrument_Serif({ subsets: ["latin"], weight: "400", variable: "--serif" });
+const sans = Inter({ subsets: ["latin"], variable: "--sans" });
 
 export const metadata = {
   title: "Return on Action",
@@ -9,7 +13,7 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en-GB">
+    <html lang="en-GB" className={`${serif.variable} ${sans.variable}`}>
       <body>{children}</body>
     </html>
   );

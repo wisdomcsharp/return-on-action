@@ -14,8 +14,46 @@ MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
 ABBREVIATIONS = {"mcr": "manchester", "lds": "leeds", "w/h": "warehouse", "head office": "hq"}
 
 
+# Column names vary between suppliers and spreadsheets; map the common ones onto ours.
+COLUMNS = {
+    "Site": ["site", "site name", "location", "building", "property", "premises"],
+    "Period": ["period", "month", "billing period", "bill period", "date", "bill date"],
+    "Fuel": ["fuel", "utility", "energy type", "supply", "meter type", "commodity"],
+    "Usage": ["usage", "consumption", "kwh", "quantity", "units used", "amount used"],
+    "Unit": ["unit", "units", "uom"],
+    "Cost (£)": ["cost (£)", "cost", "cost £", "amount", "amount (£)", "total", "total (£)", "charge", "£"],
+    "Notes": ["notes", "note", "comments", "comment"],
+    "Type": ["type", "site type", "use"],
+    "Floor area (m2)": ["floor area (m2)", "floor area", "area", "area (m2)", "gia", "gia (m2)", "floor area m2", "sqm"],
+    "Heating": ["heating", "heating system", "heat source"],
+    "Lighting": ["lighting", "lights"],
+    "Tenure": ["tenure", "owned/leased", "ownership"],
+    "Usable roof (m2)": ["usable roof (m2)", "usable roof", "roof area", "roof (m2)", "roof"],
+}
+_ALIAS = {alias: canon for canon, names in COLUMNS.items() for alias in names}
+
+
 def read_csv(text: str) -> List[Dict[str, str]]:
-    return list(csv.DictReader(io.StringIO(text.strip())))
+    rows = list(csv.DictReader(io.StringIO(text.strip().lstrip("\ufeff"))))
+    return [{_ALIAS.get(" ".join((k or "").lower().split()), (k or "").strip()): (v or "") for k, v in r.items()} for r in rows]
+
+
+def classify(files: Dict[str, str]):
+    """Sort uploaded files by what is in them, not by name: sites list, bills, or free-text notes."""
+    sites, bills, notes, unknown = [], {}, {}, []
+    for name, text in files.items():
+        if not name.lower().endswith(".csv"):
+            notes[name] = text
+            continue
+        rows = read_csv(text) if text.strip() else []
+        head = set(rows[0].keys()) if rows else set()
+        if {"Site", "Floor area (m2)"} <= head:
+            sites.append((name, text))
+        elif {"Site", "Period", "Usage"} <= head or {"Site", "Period", "Cost (£)"} <= head:
+            bills[name] = text
+        else:
+            unknown.append(name)
+    return sites, bills, notes, unknown
 
 
 def canonical_site(raw: str, sites: List[str]) -> Tuple[Optional[str], float]:
@@ -72,11 +110,15 @@ def to_kwh(usage: str, unit: str) -> Optional[float]:
     return v * 1000 if unit.strip().lower() == "mwh" else v
 
 
-def clean_bills(text: str, sites: List[str], file: str = "energy_bills.csv"):
-    """Returns (records, issues). Every record keeps its source row and what was done to it."""
+def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv"):
+    """texts: one CSV, or {file name: CSV} for several bill exports merged together.
+    Returns (records, issues). Every record keeps its source row and what was done to it."""
     records, issues = [], []
     seen = {}
-    for i, row in enumerate(read_csv(text), start=2):  # row 1 is the header
+    if isinstance(texts, str):
+        texts = {file: texts}
+    rows = [(f, i, row) for f, t in texts.items() for i, row in enumerate(read_csv(t), start=2)]  # row 1 is the header
+    for file, i, row in rows:
         raw = ", ".join(v for v in row.values() if v)
         src = {"file": file, "row": i, "raw": raw}
         steps = []
@@ -84,13 +126,13 @@ def clean_bills(text: str, sites: List[str], file: str = "energy_bills.csv"):
         if not site:
             issues.append({"level": "error", "text": f"Row {i}: unknown site '{row.get('Site')}', skipped", "source": src})
             continue
-        if row["Site"].strip() != site:
+        if row.get("Site", "").strip() != site:
             steps.append(f"Site '{row['Site'].strip()}' → {site}")
         period = parse_period(row.get("Period", ""))
         if not period:
             issues.append({"level": "error", "text": f"Row {i}: unreadable period '{row.get('Period')}', skipped", "source": src})
             continue
-        steps.append(f"Period '{row['Period']}' → {MONTH_NAMES[period[1]-1]} {period[0]}")
+        steps.append(f"Period '{row.get('Period')}' → {MONTH_NAMES[period[1]-1]} {period[0]}")
         fuel = parse_fuel(row.get("Fuel", ""))
         unit = row.get("Unit", "")
         kwh = to_kwh(row.get("Usage", ""), unit)
@@ -99,9 +141,11 @@ def clean_bills(text: str, sites: List[str], file: str = "energy_bills.csv"):
         cost = parse_money(row.get("Cost (£)", ""))
         key = (site, period, fuel, kwh, cost)
         if key in seen:
-            issues.append({"level": "fixed", "text": f"Row {i}: duplicate of row {seen[key]} ({site}, {MONTH_NAMES[period[1]-1]}), removed", "source": src})
+            f0, i0 = seen[key]
+            where = f"row {i0}" if f0 == file else f"{f0} row {i0}"
+            issues.append({"level": "fixed", "text": f"{'' if len(texts) == 1 else file + ' '}Row {i}: duplicate of {where} ({site}, {MONTH_NAMES[period[1]-1]}), removed", "source": src})
             continue
-        seen[key] = i
+        seen[key] = (file, i)
         records.append({"site": site, "year": period[0], "month": period[1], "fuel": fuel,
                         "kwh": kwh, "cost": cost, "confidence": 1.0, "source": src,
                         "steps": steps, "note": row.get("Notes", "").strip()})

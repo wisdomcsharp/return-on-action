@@ -5,11 +5,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from fastapi import Body, FastAPI  # noqa: E402
+from fastapi import Body, FastAPI, HTTPException  # noqa: E402
 
 from agent import llm  # noqa: E402
 from agent.finance import simulate  # noqa: E402
-from agent.graph import complete_assumptions, make_brief, run  # noqa: E402
+from agent.graph import MissingInput, complete_assumptions, make_brief, run  # noqa: E402
 
 SAMPLE = pathlib.Path(__file__).resolve().parent.parent / "data" / "sample"
 app = FastAPI(title="Return on Action")
@@ -32,7 +32,10 @@ def sample():
 @app.post("/api/analyse")
 def analyse(body: dict = Body(default={})):
     files = body.get("files") or sample_files()
-    return run(files, body.get("feedback"), body.get("assumptions"))
+    try:
+        return run(files, body.get("feedback"), body.get("assumptions"))
+    except MissingInput as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 
 @app.post("/api/simulate")
