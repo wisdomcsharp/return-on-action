@@ -458,15 +458,31 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
           <p className="summary">{result.brief.summary}</p>
           <BeforeAfter before={result.baseline.total_t} after={after} />
           <table>
-            <thead><tr><th>Action</th><th>Site</th><th className="r">Cost</th><th className="r">Saves / yr</th><th className="r">Payback</th><th className="r">CO2e / yr</th></tr></thead>
+            <thead><tr><th>Action</th><th>Site</th><th className="r">Cost</th><th className="r">Saves / yr</th><th className="r">Payback</th><th className="r">CO2e cut / yr</th></tr></thead>
             <tbody>
-              {result.scenario.actions.filter((a) => a.selected).sort((a, b) => b.npv - a.npv).map((a) => (
-                <tr key={a.id}><td>{a.name}</td><td>{a.site}</td><td className="r">{gbp(a.capex)}</td><td className={`r ${a.annual_saving < 0 ? "cost" : ""}`}>{a.annual_saving < 0 ? `Costs ${gbp(-a.annual_saving)}` : gbp(a.annual_saving)}</td><td className="r">{a.payback_years ? `${a.payback_years} yrs` : "—"}</td><td className="r">{num(a.tonnes)} t{a.type === "tariff" ? "*" : ""}</td></tr>
+              {/* Real cuts first, then the tariffs that only change the reported figure. */}
+              {result.scenario.actions.filter((a) => a.selected).sort((a, b) => Number(a.type === "tariff") - Number(b.type === "tariff") || b.tonnes - a.tonnes).map((a) => (
+                <tr key={a.id} className={a.type === "tariff" ? "paper-row" : ""}>
+                  <td>{a.name}</td><td>{a.site}</td><td className="r">{gbp(a.capex)}</td>
+                  <td className={`r ${a.annual_saving < 0 ? "cost" : ""}`}>{a.annual_saving < 0 ? `Costs ${gbp(-a.annual_saving)}` : gbp(a.annual_saving)}</td>
+                  <td className="r">{a.payback_years ? `${a.payback_years} yrs` : "—"}</td>
+                  <td className="r">{a.type === "tariff"
+                    ? <span className="cut paper" title="Lowers reported (market-based) emissions only">−{num(a.tonnes)} t <small>on paper</small></span>
+                    : <span className="cut real">−{num(a.tonnes)} t</span>}</td>
+                </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="tot-real"><td colSpan={5}>Real cut in emissions <small>less energy burned</small></td>
+                <td className="r"><span className="cut real big">−{num(p.tonnes)} t</span><small className="pct">{Math.round(p.share_of_baseline * 100)}% of {num(result.baseline.total_t)} t</small></td></tr>
+              {p.market_tonnes > 0 && (
+                <tr className="tot-paper"><td colSpan={5}>Extra cut on paper <small>green tariffs: reported figure only</small></td>
+                  <td className="r"><span className="cut paper">−{num(p.market_tonnes)} t</span></td></tr>
+              )}
+            </tfoot>
           </table>
           {result.scenario.actions.some((a) => a.selected && a.type === "tariff") && (
-            <p className="footnote">* Green tariffs cost extra each year and cut reported emissions only, not the energy used. They are in the plan
+            <p className="footnote">Green tariffs cost extra each year and lower only the emissions you report, not the energy used. They are in the plan
               because the {`£${num(assume.carbon_price, 2)}`}/t carbon price values those reported tonnes at more than the extra cost. Set the carbon price to £0 to leave them out.</p>
           )}
           {result.brief.risks?.length ? <><h4>Risks</h4><ul>{result.brief.risks.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></> : null}
