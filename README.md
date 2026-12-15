@@ -53,6 +53,15 @@ npm run eval
 
 ## Deploy on Vercel
 
-1. Push this repo to GitHub and import it in Vercel.
-2. In the Vercel project: **Settings → Environment Variables**, add `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`).
-3. Deploy. The key stays in Vercel and is only read by the server-side agent; it is never sent to the browser.
+The app is served at **/Annwn** only (nothing at `/`), every page and response is marked no-index, and
+`/robots.txt` disallows everything.
+
+1. Push this repo to GitHub (private) and import it in Vercel (Add New → Project). Framework: Next.js; leave the rest.
+2. In the Vercel project, **Settings → Environment Variables**, add:
+   - `OPENAI_API_KEY`: your OpenAI key (switches on the AI steps)
+   - `DEMO_PASSWORD`: the password to send with the link (without it the demo is open)
+   - `OPENAI_MODEL`: optional, defaults to `gpt-4.1-mini`
+3. Deploy (or Redeploy after adding variables). Share `https://<your-domain>/Annwn` and the password.
+
+Keys stay in Vercel and are read only by the server; they are never sent to the browser or stored in git.
+Locally, put the same variables in `.env.local` (git-ignored).

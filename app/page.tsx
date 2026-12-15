@@ -51,6 +51,7 @@ const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
 const MONTHS = "JFMAMJJASOND".split("");
+const STEP_NAMES: Record<string, string> = { ingest: "Read and clean", footprint: "Footprint", recommend: "Find actions", simulate: "Price the plan", brief: "Write the brief" };
 const STEPS = ["Reading your files", "Fixing messy data", "Working out the footprint", "Finding actions that pay back", "Writing the board report"];
 const gbp = (n: number) => (n < 0 ? "−£" : "£") + Math.abs(Math.round(n)).toLocaleString("en-GB");
 const gbpk = (n: number) => (Math.abs(n) >= 1000 ? `${n < 0 ? "−" : ""}£${Math.round(Math.abs(n) / 1000)}k` : gbp(n));
@@ -444,9 +445,21 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
             </div>
           </div>
           <div className="filesrow">
-            {Object.keys(report.files).map((f) => <span className="file" key={f}>{f}</span>)}
-            <span className="grow" />
-            <span className="trace">{result.trace.map((t) => <span key={t.node} className={`chip ${t.mode}`} title={t.summary}>{t.node}</span>)}</span>
+            <span className="fr-label">Built from</span>
+            {Object.entries(report.files).map(([f, text]) => (
+              <button className="file" key={f} title="Open this file" onClick={() => setOpen({ source: { file: f, raw: text }, title: "The file exactly as uploaded" })}>{f}</button>
+            ))}
+          </div>
+          <div className="agent-steps">
+            <span className="fr-label">How the agent built this</span>
+            <ol>
+              {result.trace.map((t, i) => (
+                <li key={t.node}>
+                  <span className="as-n">{i + 1}</span>
+                  <span className="as-body"><b>{STEP_NAMES[t.node] || t.node} <span className={`as-mode ${t.mode}`}>{t.mode === "ai" ? "AI" : "Rules"}</span></b><small>{t.summary}</small></span>
+                </li>
+              ))}
+            </ol>
           </div>
         </section>
       )}

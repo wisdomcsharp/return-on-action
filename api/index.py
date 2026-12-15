@@ -15,7 +15,12 @@ for _name in (".env.local", ".env"):
             if _sep and _k.strip() and not _k.strip().startswith("#"):
                 os.environ.setdefault(_k.strip(), _v.strip().strip('"').strip("'"))
 
-from fastapi import Body, FastAPI, HTTPException  # noqa: E402
+import hashlib  # noqa: E402
+import hmac  # noqa: E402
+import urllib.parse  # noqa: E402
+
+from fastapi import Body, FastAPI, HTTPException, Request  # noqa: E402
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse  # noqa: E402
 
 from agent import llm  # noqa: E402
 from agent.finance import simulate  # noqa: E402
@@ -27,6 +32,44 @@ app = FastAPI(title="Return on Action")
 
 def sample_files():
     return {p.name: p.read_text() for p in sorted(SAMPLE.iterdir()) if p.suffix in (".csv", ".txt")}
+
+
+# Password gate (matches middleware.ts). Off unless DEMO_PASSWORD is set.
+COOKIE = "roa_pass"
+
+
+def _token(password: str) -> str:
+    return hashlib.sha256(f"roa:{password}".encode()).hexdigest()
+
+
+@app.middleware("http")
+async def gate(request: Request, call_next):
+    password = os.environ.get("DEMO_PASSWORD")
+    open_paths = ("/api/login", "/api/health", "/robots.txt")
+    if password and request.url.path not in open_paths:
+        if not hmac.compare_digest(request.cookies.get(COOKIE, ""), _token(password)):
+            return JSONResponse({"detail": "Not signed in"}, status_code=401)
+    response = await call_next(request)
+    response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    return response
+
+
+@app.post("/api/login")
+async def login(request: Request):
+    form = urllib.parse.parse_qs((await request.body()).decode())
+    given = (form.get("password") or [""])[0]
+    password = os.environ.get("DEMO_PASSWORD", "")
+    if password and hmac.compare_digest(given, password):
+        res = RedirectResponse("/Annwn", status_code=303)
+        res.set_cookie(COOKIE, _token(password), max_age=60 * 60 * 24 * 30, httponly=True,
+                       secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https", samesite="lax")
+        return res
+    return RedirectResponse("/Annwn?wrong=1", status_code=303)
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def robots():
+    return "User-agent: *\nDisallow: /\n\n# This site does not permit crawling, indexing or use for AI training.\n"
 
 
 @app.get("/api/health")
