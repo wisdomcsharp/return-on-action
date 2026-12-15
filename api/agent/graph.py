@@ -119,7 +119,11 @@ def footprint(state: State) -> State:
             t = kwh * FACTORS[fuel]["kg_per_kwh"] / 1000
             tid = _ev(state, f"t:{s['name']}:{fuel}", f"{s['name']} {fuel} emissions", round(t, 1), "tCO2e",
                       "kWh × emission factor ÷ 1000", inputs=[kid, f"factor:{fuel}"], confidence=conf)
-            base[s["name"]][fuel] = {"kwh": kwh, "t": t, "ev_kwh": kid, "ev_t": tid, "months": months, "confidence": conf}
+            monthly = [0.0] * 12
+            for _, r in recs:
+                monthly[r["month"] - 1] += r["kwh"]
+            base[s["name"]][fuel] = {"monthly": [round(x) for x in monthly],
+                                     "low": [r["month"] for _, r in recs if r["confidence"] < 0.8], "kwh": kwh, "t": t, "ev_kwh": kid, "ev_t": tid, "months": months, "confidence": conf}
             total += t
     _ev(state, "t:total", "Total emissions (Scope 1 + 2)", round(total, 1), "tCO2e", "Sum of all sites and fuels",
         inputs=[f"t:{s}:{f}" for s in base for f in FACTORS])

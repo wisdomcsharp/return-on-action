@@ -4,7 +4,8 @@ from __future__ import annotations
 from typing import Dict, List
 
 
-def simulate(actions: List[Dict], assumptions: Dict, baseline_t: float) -> Dict:
+def simulate(actions: List[Dict], assumptions: Dict, baseline_t: float, include=(), exclude=()) -> Dict:
+    """include/exclude: action ids the user has switched on or off by hand; the optimiser fills the rest."""
     ep, gp = assumptions["elec_price"], assumptions["gas_price"]
     cp, r = assumptions["carbon_price"], assumptions["discount_rate"]
     horizon, budget = int(assumptions["horizon_years"]), float(assumptions["budget"])
@@ -23,9 +24,12 @@ def simulate(actions: List[Dict], assumptions: Dict, baseline_t: float) -> Dict:
                      "annual_benefit": round(benefit), "npv": round(npv), "payback_years": round(payback, 1) if payback else None,
                      "cost_per_tonne": round(abatement) if abatement is not None else None})
 
-    chosen = best_portfolio(rows, budget)
+    forced = [a for a in rows if a["id"] in include and a["id"] not in exclude]
+    free = [a for a in rows if a["id"] not in include and a["id"] not in exclude]
+    chosen = [a["id"] for a in forced] + best_portfolio(free, budget - sum(a["capex"] for a in forced))
     for a in rows:
         a["selected"] = a["id"] in chosen
+        a["pinned"] = "on" if a["id"] in include else "off" if a["id"] in exclude else None
     sel = [a for a in rows if a["selected"]]
     physical = sum(a["tonnes"] for a in sel if a["type"] != "tariff")
     market = sum(a["tonnes"] for a in sel if a["type"] == "tariff")

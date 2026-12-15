@@ -39,7 +39,7 @@ def analyse(body: dict = Body(default={})):
 def resimulate(body: dict = Body(...)):
     """Fast path for the sliders: re-price the same actions under new assumptions (no AI call)."""
     a = complete_assumptions(body.get("assumptions") or {}, body["prices"])
-    scenario = simulate(body["actions"], a, body["total_t"])
+    scenario = simulate(body["actions"], a, body["total_t"], body.get("include") or [], body.get("exclude") or [])
     brief, mode = make_brief(scenario, body["total_t"], a, ai=False)
     return {"scenario": scenario, "brief": brief, "brief_mode": mode, "assumptions": a}
 
