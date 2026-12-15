@@ -1,0 +1,23 @@
+{
+  "name": "return-on-action",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm:api\" \"next dev\"",
+    "api": ".venv/bin/uvicorn api.index:app --port 8000 --reload --reload-dir api",
+    "web": "next dev",
+    "build": "next build",
+    "eval": ".venv/bin/python -W ignore -m evals.run"
+  },
+  "dependencies": {
+    "next": "^15.5.31",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "concurrently": "^10.1.0",
+    "typescript": "^5.9.3"
+  }
+}

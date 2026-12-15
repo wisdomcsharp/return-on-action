@@ -1,0 +1,159 @@
+"""Turn messy energy bills into clean, traceable monthly records."""
+from __future__ import annotations
+
+import csv
+import difflib
+import io
+import re
+from statistics import median
+from typing import Dict, List, Optional, Tuple
+
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
+               "August", "September", "October", "November", "December"]
+ABBREVIATIONS = {"mcr": "manchester", "lds": "leeds", "w/h": "warehouse", "head office": "hq"}
+
+
+def read_csv(text: str) -> List[Dict[str, str]]:
+    return list(csv.DictReader(io.StringIO(text.strip())))
+
+
+def canonical_site(raw: str, sites: List[str]) -> Tuple[Optional[str], float]:
+    """Match a messy site label ('LDS warehouse', 'london hq ') to a known site."""
+    s = " ".join(raw.lower().split())
+    for short, full in ABBREVIATIONS.items():
+        s = re.sub(rf"(?<![a-z]){re.escape(short)}(?![a-z])", full, s)
+    best, score = None, 0.0
+    for site in sites:
+        r = difflib.SequenceMatcher(None, s, site.lower()).ratio()
+        if r > score:
+            best, score = site, r
+    return (best, score) if score >= 0.6 else (None, score)
+
+
+def parse_period(raw: str) -> Optional[Tuple[int, int]]:
+    """'Jan-25', '2025-02', '03/2025', 'April 2025' -> (year, month)."""
+    s = raw.strip()
+    m = re.fullmatch(r"([A-Za-z]{3})[A-Za-z]*[-\s](\d{2}|\d{4})", s)
+    if m and m.group(1).lower() in MONTHS:
+        y = int(m.group(2))
+        return (2000 + y if y < 100 else y, MONTHS.index(m.group(1).lower()) + 1)
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})", s)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = re.fullmatch(r"(\d{1,2})/(\d{4})", s)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    return None
+
+
+def parse_fuel(raw: str) -> Optional[str]:
+    s = raw.strip().lower()
+    if s.startswith("elec"):
+        return "electricity"
+    if "gas" in s:
+        return "gas"
+    return None
+
+
+def parse_money(raw: str) -> Optional[float]:
+    s = raw.replace("£", "").replace(",", "").strip()
+    try:
+        return float(s) if s else None
+    except ValueError:
+        return None
+
+
+def to_kwh(usage: str, unit: str) -> Optional[float]:
+    u = usage.replace(",", "").strip()
+    if not u:
+        return None
+    v = float(u)
+    return v * 1000 if unit.strip().lower() == "mwh" else v
+
+
+def clean_bills(text: str, sites: List[str], file: str = "energy_bills.csv"):
+    """Returns (records, issues). Every record keeps its source row and what was done to it."""
+    records, issues = [], []
+    seen = {}
+    for i, row in enumerate(read_csv(text), start=2):  # row 1 is the header
+        raw = ", ".join(v for v in row.values() if v)
+        src = {"file": file, "row": i, "raw": raw}
+        steps = []
+        site, score = canonical_site(row.get("Site", ""), sites)
+        if not site:
+            issues.append({"level": "error", "text": f"Row {i}: unknown site '{row.get('Site')}', skipped", "source": src})
+            continue
+        if row["Site"].strip() != site:
+            steps.append(f"Site '{row['Site'].strip()}' → {site}")
+        period = parse_period(row.get("Period", ""))
+        if not period:
+            issues.append({"level": "error", "text": f"Row {i}: unreadable period '{row.get('Period')}', skipped", "source": src})
+            continue
+        steps.append(f"Period '{row['Period']}' → {MONTH_NAMES[period[1]-1]} {period[0]}")
+        fuel = parse_fuel(row.get("Fuel", ""))
+        unit = row.get("Unit", "")
+        kwh = to_kwh(row.get("Usage", ""), unit)
+        if kwh is not None and unit.strip().lower() == "mwh":
+            steps.append(f"{row['Usage']} MWh → {kwh:,.0f} kWh")
+        cost = parse_money(row.get("Cost (£)", ""))
+        key = (site, period, fuel, kwh, cost)
+        if key in seen:
+            issues.append({"level": "fixed", "text": f"Row {i}: duplicate of row {seen[key]} ({site}, {MONTH_NAMES[period[1]-1]}), removed", "source": src})
+            continue
+        seen[key] = i
+        records.append({"site": site, "year": period[0], "month": period[1], "fuel": fuel,
+                        "kwh": kwh, "cost": cost, "confidence": 1.0, "source": src,
+                        "steps": steps, "note": row.get("Notes", "").strip()})
+
+    # Unit prices per fuel tell us when a reading is missing or implausible.
+    for fuel in ("electricity", "gas"):
+        prices = [r["cost"] / r["kwh"] for r in records if r["fuel"] == fuel and r["kwh"] and r["cost"]]
+        if not prices:
+            continue
+        p = median(prices)
+        for r in records:
+            if r["fuel"] != fuel or r["cost"] is None:
+                continue
+            label = f"{r['site']}, {MONTH_NAMES[r['month']-1]} {fuel}"
+            if r["kwh"] is None:
+                r["kwh"] = r["cost"] / p
+                r["confidence"] = 0.6
+                r["steps"].append(f"No meter read: estimated £{r['cost']:,.2f} ÷ £{p:.3f}/kWh = {r['kwh']:,.0f} kWh")
+                issues.append({"level": "estimated", "text": f"{label}: estimated bill with no reading, usage inferred from cost", "source": r["source"]})
+            elif not (p / 4 < r["cost"] / r["kwh"] < p * 4):
+                bad = r["kwh"]
+                r["kwh"] = r["cost"] / p
+                r["confidence"] = 0.5
+                r["steps"].append(f"Reading {bad:,.0f} kWh implies £{r['cost']/bad:.3f}/kWh vs typical £{p:.3f}; corrected to {r['kwh']:,.0f} kWh")
+                issues.append({"level": "fixed", "text": f"{label}: reading looks ~{bad / r['kwh']:.0f}× too high (likely a typo), corrected from the bill amount", "source": r["source"]})
+    return records, issues
+
+
+def unit_prices(records) -> Dict[str, float]:
+    out = {}
+    for fuel in ("electricity", "gas"):
+        prices = [r["cost"] / r["kwh"] for r in records if r["fuel"] == fuel and r["kwh"] and r["cost"] and r["confidence"] == 1.0]
+        out[fuel] = round(median(prices), 4) if prices else 0.0
+    return out
+
+
+def extract_readings_offline(text: str, sites: List[str], file: str):
+    """Rules-based fallback for pulling meter readings out of prose, used when no AI key is set."""
+    out = []
+    site = next((s for s in sites if s.split()[0].lower() in text.lower() and "gas" in text.lower()), None)
+    pattern = (r"(January|February|March|April|May|June|July|August|September|October|November|December"
+               r"|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b[^.\d]{0,40}?([\d,]{3,})\s*kWh")
+    for i, line in enumerate(text.splitlines(), start=1):
+        matches = list(re.finditer(pattern, line))
+        for j, m in enumerate(matches):
+            month = MONTHS.index(m.group(1)[:3].lower()) + 1
+            kwh = float(m.group(2).replace(",", ""))
+            # Hedging words only count for the clause about this reading, up to the next one.
+            clause = line[m.start(): matches[j + 1].start() if j + 1 < len(matches) else len(line)]
+            rough = bool(re.search(r"about|rough|approx|blurry|estimate", clause, re.I))
+            out.append({"site": site, "month": month, "fuel": "gas", "kwh": kwh,
+                        "confidence": 0.6 if rough else 0.85,
+                        "quote": re.sub(r"\s+and\s*$", "", clause).strip(" ,"),
+                        "source": {"file": file, "row": i, "raw": line.strip()}})
+    return out

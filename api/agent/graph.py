@@ -1,0 +1,321 @@
+"""The Return on Action agent, as a LangGraph pipeline:
+
+    ingest → footprint → recommend → simulate → brief
+
+Each node writes what it did to `trace`, and every number it produces to `evidence`,
+so any figure in the UI can be traced back to a file, a row and a formula.
+AI is used where judgement or messy text is involved; everything else is deterministic.
+"""
+from __future__ import annotations
+
+import copy
+import json
+from typing import Any, Dict, List, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from . import llm
+from .clean import MONTH_NAMES, clean_bills, extract_readings_offline, read_csv, unit_prices
+from .finance import simulate
+from .reference import ACTIONS, DEFAULT_ASSUMPTIONS, FACTORS
+
+
+class State(TypedDict, total=False):
+    files: Dict[str, str]
+    feedback: List[Dict[str, Any]]
+    assumptions: Dict[str, Any]
+    sites: List[Dict[str, Any]]
+    records: List[Dict[str, Any]]
+    issues: List[Dict[str, Any]]
+    baseline: Dict[str, Any]
+    library: Dict[str, Any]
+    actions: List[Dict[str, Any]]
+    scenario: Dict[str, Any]
+    brief: Dict[str, Any]
+    evidence: Dict[str, Any]
+    trace: List[Dict[str, Any]]
+    learned: List[str]
+
+
+def _ev(state: State, id: str, label: str, value, unit: str, formula: str = "", inputs=None, sources=None, confidence=1.0):
+    state["evidence"][id] = {"id": id, "label": label, "value": value, "unit": unit, "formula": formula,
+                             "inputs": inputs or [], "sources": sources or [], "confidence": confidence}
+    return id
+
+
+def _trace(state: State, node: str, summary: str, mode: str):
+    state["trace"].append({"node": node, "summary": summary, "mode": mode})
+
+
+# 1. Ingest: read the sites, clean the bills, and pull readings out of free text.
+def ingest(state: State) -> State:
+    files = state["files"]
+    sites = [{"name": r["Site"].strip(), "type": r["Type"], "area": float(r["Floor area (m2)"]),
+              "heating": r["Heating"], "lighting": r["Lighting"], "tenure": r["Tenure"],
+              "roof": float(r["Usable roof (m2)"] or 0), "notes": r.get("Notes", "")}
+             for r in read_csv(files["sites.csv"])]
+    names = [s["name"] for s in sites]
+    records, issues = clean_bills(files["energy_bills.csv"], names)
+
+    mode = "rules"
+    for fname, text in files.items():
+        if not fname.endswith(".txt"):
+            continue
+        found = None
+        if llm.enabled():
+            out = llm.json_call(
+                "You extract monthly energy meter readings from emails. Reply as JSON: "
+                '{"readings":[{"site":one of the known sites,"month":1-12,"fuel":"gas"|"electricity","kwh":number,'
+                '"confidence":0-1 (lower if the writer hedges, e.g. "about", "rough"),"quote":"exact words used"}]}. '
+                "Only include readings stated as numbers. Known sites: " + ", ".join(names),
+                text)
+            if out and isinstance(out.get("readings"), list):
+                found, mode = out["readings"], "ai"
+                for r in found:
+                    q = str(r.get("quote", ""))
+                    line = next((i for i, l in enumerate(text.splitlines(), 1) if q[:25] and q[:25] in l), 0)
+                    r["source"] = {"file": fname, "row": line, "raw": q}
+        if found is None:
+            found = extract_readings_offline(text, names, fname)
+        have = {(r["site"], r["month"], r["fuel"]) for r in records}
+        for r in found:
+            key = (r.get("site"), int(r.get("month", 0)), r.get("fuel"))
+            if key[0] not in names or key in have:
+                continue
+            conf = float(r.get("confidence", 0.7))
+            records.append({"site": key[0], "year": 2025, "month": key[1], "fuel": key[2], "kwh": float(r["kwh"]),
+                            "cost": None, "confidence": conf, "source": r["source"], "note": "",
+                            "steps": [f"Read from email: “{r.get('quote', '')}”"]})
+            issues.append({"level": "filled", "source": r["source"],
+                           "text": f"{key[0]}, {MONTH_NAMES[key[1]-1]} {key[2]}: missing from the bills, filled from {fname}"
+                                   + (" (writer said the reading is rough)" if conf < 0.7 else "")})
+
+    state.update(sites=sites, records=records, issues=issues)
+    fixed = sum(1 for i in issues if i["level"] in ("fixed", "estimated", "filled"))
+    _trace(state, "ingest", f"Read {len(records)} monthly readings for {len(sites)} sites; fixed or filled {fixed} problems.", mode)
+    return state
+
+
+# 2. Footprint: annual energy and emissions per site, each figure linked to its readings.
+def footprint(state: State) -> State:
+    for fuel, f in FACTORS.items():
+        _ev(state, f"factor:{fuel}", f"Emission factor, {fuel}", f["kg_per_kwh"], "kgCO2e/kWh", f["scope"], sources=[{"file": f["source"]}])
+    for i, r in enumerate(state["records"]):
+        _ev(state, f"rec:{i}", f"{r['site']}, {MONTH_NAMES[r['month']-1]} {r['year']} {r['fuel']}", round(r["kwh"]), "kWh",
+            " · ".join(r["steps"]), sources=[r["source"]], confidence=r["confidence"])
+
+    base, total = {}, 0.0
+    for s in state["sites"]:
+        base[s["name"]] = {}
+        for fuel in FACTORS:
+            recs = sorted([(i, r) for i, r in enumerate(state["records"]) if r["site"] == s["name"] and r["fuel"] == fuel],
+                          key=lambda x: (x[1]["year"], x[1]["month"]))
+            months = len({r["month"] for _, r in recs})
+            kwh = sum(r["kwh"] for _, r in recs) * (12 / months if months else 0)
+            conf = min([r["confidence"] for _, r in recs] or [1.0])
+            kid = _ev(state, f"kwh:{s['name']}:{fuel}", f"{s['name']} annual {fuel}", round(kwh), "kWh",
+                      f"Sum of {months} monthly readings" + ("" if months == 12 else f" × 12/{months} (annualised)"),
+                      inputs=[f"rec:{i}" for i, _ in recs], confidence=conf)
+            t = kwh * FACTORS[fuel]["kg_per_kwh"] / 1000
+            tid = _ev(state, f"t:{s['name']}:{fuel}", f"{s['name']} {fuel} emissions", round(t, 1), "tCO2e",
+                      "kWh × emission factor ÷ 1000", inputs=[kid, f"factor:{fuel}"], confidence=conf)
+            base[s["name"]][fuel] = {"kwh": kwh, "t": t, "ev_kwh": kid, "ev_t": tid, "months": months, "confidence": conf}
+            total += t
+    _ev(state, "t:total", "Total emissions (Scope 1 + 2)", round(total, 1), "tCO2e", "Sum of all sites and fuels",
+        inputs=[f"t:{s}:{f}" for s in base for f in FACTORS])
+    prices = unit_prices(state["records"])
+    _ev(state, "price:electricity", "Electricity unit price (median of bills)", prices["electricity"], "£/kWh", "Median of cost ÷ kWh across bills")
+    _ev(state, "price:gas", "Gas unit price (median of bills)", prices["gas"], "£/kWh", "Median of cost ÷ kWh across bills")
+    state["baseline"] = {"sites": base, "total_t": total, "prices": prices}
+    _trace(state, "footprint", f"Baseline: {total:,.0f} tCO2e a year across {len(base)} sites.", "rules")
+    return state
+
+
+# 3. Recommend: candidate actions from the site facts, shaped by what the user taught it before.
+def recommend(state: State) -> State:
+    lib = copy.deepcopy(ACTIONS)
+    learned, rejected = [], set()
+    for fb in state.get("feedback") or []:
+        if fb.get("type") == "set":
+            group, key = fb["key"].split(".", 1)
+            lib[group][key] = fb["value"]
+            learned.append(f"Using {lib[group]['name']} {key.replace('_', ' ')} = {fb['value']}" + (f" ({fb['reason']})" if fb.get("reason") else ""))
+        elif fb.get("type") == "reject":
+            rejected.add(fb["action"])
+            learned.append(f"Not proposing “{fb.get('label', fb['action'])}”" + (f": {fb['reason']}" if fb.get("reason") else ""))
+
+    actions = []
+
+    def add(type_, site, d_elec, d_gas, capex, note, ev_inputs, premium=0.0):
+        id_ = f"{type_}:{site['name']}"
+        if id_ in rejected:
+            return
+        a = lib[type_]
+        t_loc = -(d_elec * FACTORS["electricity"]["kg_per_kwh"] + d_gas * FACTORS["gas"]["kg_per_kwh"]) / 1000
+        t_mkt = t_loc
+        if type_ == "tariff":
+            # A tariff changes no physical energy use, but takes market-based Scope 2 to zero.
+            t_loc, t_mkt = 0.0, state["baseline"]["sites"][site["name"]]["electricity"]["t"]
+        _ev(state, f"act:{id_}", f"{a['name']} at {site['name']}", round(t_loc if type_ != "tariff" else t_mkt, 1), "tCO2e/yr",
+            note, inputs=ev_inputs, sources=[{"file": a["source"]}])
+        actions.append({"id": id_, "type": type_, "name": a["name"], "site": site["name"], "capex": round(capex),
+                        "life_years": a["life_years"], "d_elec_kwh": d_elec, "d_gas_kwh": d_gas, "premium": premium,
+                        "t_location": t_loc, "t_market": t_mkt, "assumption": a["source"], "ev": f"act:{id_}"})
+
+    for s in state["sites"]:
+        b = state["baseline"]["sites"][s["name"]]
+        e, g = b["electricity"]["kwh"], b["gas"]["kwh"]
+        owned = s["tenure"].lower().startswith("owned")
+        if "fluorescent" in s["lighting"].lower():
+            a = lib["led"]
+            saved = e * a["lighting_share"][s["type"]] * a["saving"]
+            add("led", s, -saved, 0, s["area"] * a["capex_per_m2"][s["type"]],
+                f"{e:,.0f} kWh × {a['lighting_share'][s['type']]:.0%} lighting × {a['saving']:.0%} saving = {saved:,.0f} kWh/yr", [b["electricity"]["ev_kwh"]])
+        if "boiler" in s["heating"].lower() and owned:
+            a = lib["heat_pump"]
+            heat = g * a["boiler_efficiency"]
+            new_e = heat / a["scop"]
+            add("heat_pump", s, new_e, -g, s["area"] * a["capex_per_m2"],
+                f"Removes {g:,.0f} kWh gas; heat {heat:,.0f} kWh ÷ SCOP {a['scop']} adds {new_e:,.0f} kWh electricity",
+                [b["gas"]["ev_kwh"]])
+        if "warm-air" in s["heating"].lower():
+            a = lib["destrat"]
+            add("destrat", s, 0, -g * a["gas_saving"], s["area"] * a["capex_per_m2"],
+                f"{g:,.0f} kWh gas × {a['gas_saving']:.0%} = {g * a['gas_saving']:,.0f} kWh/yr", [b["gas"]["ev_kwh"]])
+        if not owned:
+            a = lib["controls"]
+            add("controls", s, -e * a["elec_saving"], -g * a["gas_saving"], s["area"] * a["capex_per_m2"],
+                f"{a['gas_saving']:.0%} of {g:,.0f} kWh gas and {a['elec_saving']:.0%} of {e:,.0f} kWh electricity",
+                [b["gas"]["ev_kwh"], b["electricity"]["ev_kwh"]])
+        if owned and s["roof"] > 0:
+            a = lib["solar"]
+            # Size the array to the roof, or to 70% of demand if that is smaller (no point exporting most of it).
+            kwp = min(s["roof"] * a["kwp_per_m2"], e * a["max_share_of_demand"] / a["yield_kwh_per_kwp"])
+            gen = kwp * a["yield_kwh_per_kwp"]
+            add("solar", s, -gen, 0, kwp * a["capex_per_kwp"],
+                f"{kwp:,.0f} kWp (roof allows {s['roof'] * a['kwp_per_m2']:,.0f}; sized to ≤{a['max_share_of_demand']:.0%} of demand) × {a['yield_kwh_per_kwp']:.0f} kWh/kWp = {gen:,.0f} kWh/yr",
+                [b["electricity"]["ev_kwh"]])
+        a = lib["tariff"]
+        add("tariff", s, 0, 0, 0, f"{e:,.0f} kWh on a REGO-backed tariff: market-based Scope 2 to zero, +{a['premium_per_kwh']*100:.1f}p/kWh",
+            [b["electricity"]["ev_t"]], premium=e * a["premium_per_kwh"])
+
+    # AI adds the judgement a spreadsheet can't: why each action fits this site, and what could go wrong.
+    mode = "rules"
+    notes = None
+    if llm.enabled():
+        notes = llm.json_call(
+            "You are a pragmatic sustainability engineer. For each proposed action, write one short sentence on why it "
+            "fits this specific site and one short sentence on the main risk or dependency. Use only the facts given. "
+            'Reply as JSON: {"notes":{"<action id>":{"why":"...","risk":"..."}}}',
+            json.dumps({"sites": state["sites"], "actions": [{k: a[k] for k in ("id", "name", "site", "capex")} for a in actions]}))
+        if notes and isinstance(notes.get("notes"), dict):
+            mode = "ai"
+    for a in actions:
+        n = (notes or {}).get("notes", {}).get(a["id"]) if notes else None
+        a["why"] = (n or {}).get("why") or _why(a, state)
+        a["risk"] = (n or {}).get("risk") or _risk(a, state)
+
+    state.update(actions=actions, learned=learned, library=lib)
+    _trace(state, "recommend", f"Proposed {len(actions)} actions across {len(state['sites'])} sites" +
+           (f"; applied {len(learned)} thing{'s' if len(learned) != 1 else ''} you taught it" if learned else "") + ".", mode)
+    return state
+
+
+def _site(state, name):
+    return next(s for s in state["sites"] if s["name"] == name)
+
+
+def _why(a, state):
+    s = _site(state, a["site"])
+    return {
+        "led": f"{s['name']} still runs {s['lighting']} lighting across {s['area']:,.0f} m².",
+        "heat_pump": f"{s['name']} is owned, so the {s['heating'].lower()} can be replaced directly.",
+        "destrat": f"Warm air rises in a {s['area']:,.0f} m² warehouse; fans push it back down to where people work.",
+        "controls": f"{s['name']} is {s['tenure'].lower()}, so the quick wins are in how the building is run.",
+        "solar": f"{s['name']} has {s['roof']:,.0f} m² of usable roof and daytime demand.",
+        "tariff": "No capital needed and it removes market-based Scope 2 straight away.",
+    }[a["type"]]
+
+
+def _risk(a, state):
+    return {
+        "led": "Low risk; check fittings and emergency lighting compliance.",
+        "heat_pump": "Needs a heat-loss survey; radiators may need upsizing, and electricity costs rise.",
+        "destrat": "Savings depend on ceiling height and how often doors are left open.",
+        "controls": "Needs the landlord's and facilities team's cooperation.",
+        "solar": "Roof condition and grid-connection (DNO) approval.",
+        "tariff": "Does not cut physical emissions; check the REGOs match supply (additionality).",
+    }[a["type"]]
+
+
+# 4. Simulate: the return on every action under the current assumptions.
+def simulate_node(state: State) -> State:
+    assumptions = complete_assumptions(state.get("assumptions") or {}, state["baseline"]["prices"])
+    state["assumptions"] = assumptions
+    state["scenario"] = simulate(state["actions"], assumptions, state["baseline"]["total_t"])
+    p = state["scenario"]["portfolio"]
+    _trace(state, "simulate", f"Best plan within £{p['budget']:,}: {len(p['ids'])} actions, £{p['capex']:,} capex, "
+           f"£{p['annual_saving']:,}/yr saved, {p['tonnes']:,.0f} tCO2e/yr physical cut ({p['share_of_baseline']:.0%})"
+           + (f" plus {p['market_tonnes']:,.0f} t market-based from green tariffs" if p['market_tonnes'] else "") + ".", "rules")
+    return state
+
+
+def complete_assumptions(given: Dict, prices: Dict) -> Dict:
+    a = {**DEFAULT_ASSUMPTIONS, **{k: v for k, v in given.items() if v is not None}}
+    a["elec_price"] = a["elec_price"] or prices["electricity"]
+    a["gas_price"] = a["gas_price"] or prices["gas"]
+    return a
+
+
+# 5. Brief: a one-page business case in the board's language.
+def brief(state: State) -> State:
+    state["brief"], mode = make_brief(state["scenario"], state["baseline"]["total_t"], state["assumptions"])
+    _trace(state, "brief", "Drafted a one-page business case for the board.", mode)
+    return state
+
+
+def make_brief(scenario: Dict, total_t: float, assumptions: Dict, ai: bool = True):
+    sel = [a for a in scenario["actions"] if a["selected"]]
+    p = scenario["portfolio"]
+    if ai and llm.enabled():
+        out = llm.json_call(
+            "You write one-page sustainability business cases for a UK board. Plain English, no jargon, every number "
+            "taken from the data given (never invent one). Reply as JSON: "
+            '{"headline":"...","summary":"2 sentences","points":["3-4 bullets"],"risks":["2 bullets"],"decision":"the one decision you need"}',
+            json.dumps({"baseline_tCO2e": round(total_t), "portfolio": p, "assumptions": assumptions,
+                        "actions": [{k: a[k] for k in ("name", "site", "capex", "annual_saving", "tonnes", "payback_years", "npv", "risk")} for a in sel]}))
+        if out and out.get("headline"):
+            return out, "ai"
+    best = max(sel, key=lambda a: a["npv"], default=None)
+    return {
+        "headline": f"£{p['capex']:,} cuts emissions {p['share_of_baseline']:.0%} and saves £{p['annual_saving']:,} a year",
+        "summary": f"{len(sel)} actions across our sites remove {p['tonnes']:,.0f} tCO2e a year from a {total_t:,.0f} t baseline. "
+                   f"Over {assumptions['horizon_years']} years they return £{p['npv']:,} more than they cost, in today's money.",
+        "points": [f"{a['name']} at {a['site']}: £{a['capex']:,}, pays back in {a['payback_years']} yrs, {a['tonnes']:,.0f} t/yr" for a in sel][:4],
+        "risks": list(dict.fromkeys(a["risk"] for a in sel))[:2],
+        "decision": f"Approve £{p['capex']:,} of capital, starting with {best['name']} at {best['site']}." if best else "No action clears the bar at these assumptions.",
+    }, "rules"
+
+
+def build():
+    g = StateGraph(State)
+    for name, fn in [("ingest", ingest), ("footprint", footprint), ("recommend", recommend),
+                     ("simulate", simulate_node), ("brief", brief)]:
+        g.add_node(name, fn)
+    g.add_edge(START, "ingest")
+    g.add_edge("ingest", "footprint")
+    g.add_edge("footprint", "recommend")
+    g.add_edge("recommend", "simulate")
+    g.add_edge("simulate", "brief")
+    g.add_edge("brief", END)
+    return g.compile()
+
+
+GRAPH = build()
+
+
+def run(files: Dict[str, str], feedback=None, assumptions=None) -> Dict:
+    state = GRAPH.invoke({"files": files, "feedback": feedback or [], "assumptions": assumptions or {},
+                          "evidence": {}, "trace": [], "learned": []})
+    return {k: state[k] for k in ("sites", "issues", "baseline", "actions", "scenario", "brief", "evidence", "library",
+                                  "trace", "learned", "assumptions")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}

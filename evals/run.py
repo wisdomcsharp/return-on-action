@@ -1,0 +1,81 @@
+"""Evals: does the agent still get the messy-data cases right after a prompt, model or code change?
+
+Run with `npm run eval` (or `python -m evals.run`). With OPENAI_API_KEY set, the AI steps are evaluated too.
+Exit code is non-zero if any check fails, so this can gate CI.
+"""
+import os
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "api"))
+
+from agent import llm  # noqa: E402
+from agent.clean import canonical_site, extract_readings_offline, parse_period  # noqa: E402
+from agent.finance import simulate  # noqa: E402
+from agent.graph import run  # noqa: E402
+
+SITES = ["London HQ", "Manchester Office", "Leeds Warehouse"]
+FILES = {p.name: p.read_text() for p in (ROOT / "data" / "sample").iterdir() if p.suffix in (".csv", ".txt")}
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not ok else ""))
+
+
+print("Cleaning")
+for raw, want in [("LDS warehouse", "Leeds Warehouse"), ("MCR Office", "Manchester Office"), ("london hq ", "London HQ"),
+                  ("London Head Office", "London HQ"), ("Leeds W/H", "Leeds Warehouse"), ("Bristol depot", None)]:
+    got, _ = canonical_site(raw, SITES)
+    check(f"site '{raw}' → {want}", got == want, f"got {got}")
+for raw, want in [("Jan-25", (2025, 1)), ("2025-02", (2025, 2)), ("03/2025", (2025, 3)), ("April 2025", (2025, 4)), ("Q2 2025", None)]:
+    check(f"period '{raw}'", parse_period(raw) == want, f"got {parse_period(raw)}")
+
+print("Extraction from free text (rules)")
+rx = {r["month"]: r for r in extract_readings_offline(FILES["facilities_email.txt"], SITES, "email")}
+check("finds February = 28,140 kWh", rx.get(2, {}).get("kwh") == 28140)
+check("finds March = 23,900 kWh", rx.get(3, {}).get("kwh") == 23900)
+check("hedged reading gets lower confidence", rx.get(3, {}).get("confidence", 1) < rx.get(2, {}).get("confidence", 0))
+
+mode = "AI + rules" if llm.enabled() else "rules only"
+print(f"Whole pipeline ({mode})")
+r = run(FILES)
+levels = [i["level"] for i in r["issues"]]
+check("removes the duplicate row", levels.count("fixed") >= 1 and any("duplicate" in i["text"] for i in r["issues"]))
+check("catches the 10× meter typo", any("too high" in i["text"] for i in r["issues"]))
+check("estimates the bill with no reading", "estimated" in levels)
+check("fills both missing months from the email", levels.count("filled") == 2, f"filled {levels.count('filled')}")
+mg = r["baseline"]["sites"]["Manchester Office"]["gas"]
+check("Manchester gas covers 12 months", mg["months"] == 12, f"{mg['months']} months")
+leeds = [e for e in r["evidence"].values() if e["label"] == "Leeds Warehouse, August 2025 electricity"]
+check("Leeds August corrected to a normal month (15–30 MWh)", bool(leeds) and 15000 < leeds[0]["value"] < 30000, leeds and leeds[0]["value"])
+check("baseline is 280–330 tCO2e", 280 < r["baseline"]["total_t"] < 330, round(r["baseline"]["total_t"]))
+
+print("Planning")
+p = r["scenario"]["portfolio"]
+check("plan stays within budget", p["capex"] <= p["budget"])
+check("no money-losing action is picked", all(a["npv"] > 0 for a in r["scenario"]["actions"] if a["selected"]))
+greedy, spent = 0, 0
+for a in sorted([a for a in r["scenario"]["actions"] if a["npv"] > 0], key=lambda a: a["npv"] / max(a["capex"], 1), reverse=True):
+    if spent + a["capex"] <= p["budget"]:
+        greedy, spent = greedy + a["npv"], spent + a["capex"]
+check("plan beats or equals a greedy pick", p["npv"] >= greedy, f"{p['npv']} vs {greedy}")
+high = simulate(r["actions"], {**r["assumptions"], "carbon_price": 200}, r["baseline"]["total_t"])["portfolio"]
+check("tariff tonnes never inflate the physical cut", high["tonnes"] <= p["tonnes"] + 60 and high["share_of_baseline"] < 0.5)
+
+print("Board brief: no invented numbers")
+allowed = set()
+for a in r["scenario"]["actions"]:
+    allowed |= {a["capex"], a["annual_saving"], round(a["tonnes"]), a["npv"], a["payback_years"]}
+allowed |= {p["capex"], p["annual_saving"], round(p["tonnes"]), p["npv"], round(r["baseline"]["total_t"]), round(p["share_of_baseline"] * 100),
+            r["assumptions"]["horizon_years"], len(p["ids"])}
+text = " ".join([r["brief"]["headline"], r["brief"]["summary"], *r["brief"]["points"], r["brief"]["decision"]])
+nums = {float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*\.?\d*", text)}
+stray = [n for n in nums if not any(abs(n - float(a)) <= max(1, 0.02 * abs(float(a))) for a in allowed if a is not None)]
+check("every number in the brief comes from the data", not stray, f"unexplained: {stray}")
+
+print(f"\n{sum(results)}/{len(results)} passed · {mode}" + (f" · {llm.model()}" if llm.enabled() else ""))
+sys.exit(0 if all(results) else 1)
