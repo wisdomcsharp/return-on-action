@@ -179,27 +179,21 @@ Run it on your own computer in about five minutes. No coding needed: you copy fo
 
 Works on Mac and Linux. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install) (Microsoft's free Linux add-on) and run the commands there.
 
-**2. Open a terminal** (on a Mac: press <kbd>⌘</kbd> + <kbd>Space</kbd>, type *Terminal*, press <kbd>Enter</kbd>) **and paste these one at a time:**
+**2. Open a terminal** (on a Mac: press <kbd>⌘</kbd> + <kbd>Space</kbd>, type *Terminal*, press <kbd>Enter</kbd>) **and run:**
 
 ```bash
 git clone https://github.com/wisdomcsharp/return-on-action.git
-```
-Downloads the project into a new folder called `return-on-action`.
-
-```bash
 cd return-on-action
-```
-Moves into that folder.
-
-```bash
 npm run setup
-```
-Installs everything the app needs, one time only (a minute or two). It makes a private Python folder, `.venv`, inside the project, so nothing is installed system-wide and deleting the project folder removes it all. That folder gets the Python libraries listed in `requirements-dev.txt`: the ones that read spreadsheets and PDFs, run the analysis and serve it to the screens. It also gets the test tools, and `uvicorn`, a small web server that runs the Python part on your computer. Then it installs the libraries for the screens. Yellow `warn` lines are normal; only red `error` lines matter.
-
-```bash
 npm run dev
 ```
-Starts the app. Leave this window open while you use it.
+
+What each line does:
+
+- `git clone …` downloads the project into a new folder called `return-on-action`.
+- `cd return-on-action` moves into that folder.
+- `npm run setup` installs everything the app needs, one time only (a minute or two). The Python libraries that read your files and do the analysis go into a private `.venv` folder inside the project, so nothing is installed system-wide. Yellow `warn` lines are normal; only red `error` lines matter.
+- `npm run dev` starts the app. Leave this window open while you use it.
 
 **3. Open [http://localhost:3000](http://localhost:3000)** in your browser and click **Try with a sample company** to see a full report straight away. Each sample is made up, with a year of deliberately messy data.
 
