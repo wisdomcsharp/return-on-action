@@ -649,6 +649,8 @@ function Assumptions({ assume, meta, bills, used, onChange }: { assume: any; met
   const d = meta?.defaults;
   const changed = d ? ["budget", ...SLIDERS.map((x) => x.key)].filter((k) => Math.abs((assume[k] ?? 0) - (d[k] ?? 0)) > 1e-9) : [];
   const billPrice: Record<string, number> = { elec_price: bills.electricity, gas_price: bills.gas };
+  // Closed by default: a one-line summary is enough until someone wants to change a number.
+  const [openA, setOpenA] = useState(false);
   return (
     <div className="assume-panel">
       <div className="ap-head">
@@ -659,12 +661,17 @@ function Assumptions({ assume, meta, bills, used, onChange }: { assume: any; met
         </div>
       </div>
       <div className="ap-sub">
-        <span className="label">Assumptions</span>
-        <span className="ap-note">{changed.length ? `${changed.length} changed from the UK defaults` : "UK averages from official sources"}</span>
+        <button className="ap-toggle" aria-expanded={openA} onClick={() => setOpenA(!openA)}>
+          <span className={`chev ${openA ? "open" : ""}`}>›</span>
+          <span className="label">Assumptions</span>
+          {!openA && <span className="ap-summary">{SLIDERS.map((x) => <span key={x.key} className={d && Math.abs(assume[x.key] - d[x.key]) > 1e-9 ? "edited" : ""}>{x.label.replace(" price", "")} <b>{x.show(assume[x.key])}</b></span>)}</span>}
+          {openA && <span className="ap-note">{changed.length ? `${changed.length} changed from the UK defaults` : "UK averages from official sources"}</span>}
+        </button>
         <span className="grow" />
-        {d && changed.length > 0 && <button className="btn small" onClick={() => onChange({ ...assume, ...d })}>↺ Reset to UK defaults</button>}
+        {d && changed.length > 0 && <button className="btn small" onClick={() => onChange({ ...assume, ...d })}>↺ Reset{openA ? " to UK defaults" : ""}</button>}
+        {!openA && <button className="link" onClick={() => setOpenA(true)}>Adjust</button>}
       </div>
-      <div className="sliders">
+      {openA && <div className="sliders">
         {SLIDERS.map((x) => {
           const src = meta?.sources[x.key], isDefault = d && Math.abs(assume[x.key] - d[x.key]) < 1e-9, bill = billPrice[x.key];
           return (
@@ -679,7 +686,7 @@ function Assumptions({ assume, meta, bills, used, onChange }: { assume: any; met
             </div>
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 }

@@ -468,3 +468,12 @@ button.file:hover { border-color: var(--accent); color: var(--accent-deep); }
 .saveline i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
 .saveline.on { color: var(--slate); }
 .saveline.on i { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+
+.ap-toggle { display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; min-width: 0; text-align: left; }
+.chev { display: inline-block; font-size: 18px; line-height: 1; color: var(--muted); transition: transform .2s; width: 10px; }
+.chev.open { transform: rotate(90deg); }
+.ap-summary { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-summary b { color: var(--ink); font-weight: 600; }
+.ap-summary .edited b { color: var(--accent-deep); }
+.ap-sub .link { font-size: 13px; white-space: nowrap; }
+@media (max-width: 860px) { .ap-summary { display: none; } }
