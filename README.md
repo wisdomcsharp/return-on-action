@@ -14,6 +14,8 @@ It answers three questions: **what should we do next, what is the impact, and wh
 
 Click any number to see how it was calculated and the file and row it came from.
 
+It works with whatever you have. Bills without a sites list, a sites list without bills (energy is then estimated from CIBSE TM46 benchmarks for each site's size), or both. Anything estimated is flagged, and you can add or remove files later and rebuild the report.
+
 ## Built to be trusted
 
 - **Sourced defaults.** Prices, costs and factors come from official UK data where it exists, and every figure is labelled with its source.

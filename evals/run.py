@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "api"))
 from agent import llm  # noqa: E402
 from agent.clean import canonical_site, extract_readings_offline, parse_period  # noqa: E402
 from agent.finance import simulate  # noqa: E402
-from agent.graph import numbers_ok, run  # noqa: E402
+from agent.graph import MissingInput, numbers_ok, run  # noqa: E402
 
 SITES = ["London HQ", "Manchester Office", "Leeds Warehouse"]
 FILES = {p.name: p.read_text() for p in (ROOT / "data" / "sample").iterdir() if p.suffix in (".csv", ".txt")}
@@ -126,6 +126,25 @@ check("every action has next steps with owners", all(a.get("next_steps") and all
 needs_ask = [i for i in r["issues"] if i["level"] in ("estimated", "filled") or "too high" in i["text"]]
 check("every uncertain reading has a drafted request", needs_ask and all(i.get("ask", {}).get("text") for i in needs_ask))
 check("requests go to the person who sent the figure", any(i["ask"]["to"] == "Facilities Manager" for i in needs_ask if i["level"] == "filled"))
+
+print("Works with whatever data you have")
+only_sites = run({"sites.csv": FILES["sites.csv"]}, [])
+est = [i for i in only_sites["issues"] if i["level"] == "estimated"]
+check("a sites list alone gives a full report, energy estimated from benchmarks", only_sites["baseline"]["total_t"] > 0 and len(est) == 6)
+check("every estimate is flagged and can be replaced with the real annual figure", all(i.get("ask") and i["key"]["month"] == 0 for i in est))
+fixed = run({"sites.csv": FILES["sites.csv"]}, [{"type": "reading", "key": {"site": "London HQ", "month": 0, "fuel": "electricity"}, "kwh": 300000}])
+hq = fixed["baseline"]["sites"]["London HQ"]["electricity"]["kwh"]
+check("a real annual figure replaces the estimate", abs(hq - 300000) < 1, f"{hq:,.0f}")
+only_bills = run({"energy_bills.csv": FILES["energy_bills.csv"]}, [])
+check("bills alone: sites are taken from the bills, spellings merged", sorted(s["name"] for s in only_bills["sites"]) == sorted(["London HQ", "Manchester Office", "Leeds Warehouse"]),
+      str([s["name"] for s in only_bills["sites"]]))
+check("bills alone: actions that need a floor area are not invented", all(a["capex"] > 0 or a["type"] == "tariff" for a in only_bills["scenario"]["actions"]))
+check("bills alone: says what to add", any(i["level"] == "missing" for i in only_bills["issues"]))
+try:
+    run({"note.txt": "hello"}, []); said = False
+except MissingInput as e:
+    said = "sites" in str(e) and "bill" in str(e)
+check("nothing usable: explains what to add instead of failing", said)
 
 print("Team storage")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))

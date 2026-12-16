@@ -477,3 +477,13 @@ button.file:hover { border-color: var(--accent); color: var(--accent-deep); }
 .ap-summary .edited b { color: var(--accent-deep); }
 .ap-sub .link { font-size: 13px; white-space: nowrap; }
 @media (max-width: 860px) { .ap-summary { display: none; } }
+
+.file-chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); overflow: hidden; }
+.file-chip .file { border: 0; border-radius: 0; }
+.file-chip .x { border: 0; border-left: 1px solid var(--line); background: none; color: var(--muted); padding: 0 8px; align-self: stretch; cursor: pointer; font-size: 14px; }
+.file-chip .x:hover { color: var(--bad, #b3261e); background: var(--bg); }
+.file-chip.new { border-color: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.file-chip.gone { padding: 5px 10px; color: var(--faint); font-size: 13px; border-style: dashed; }
+.rebuild { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-top: 10px; border-radius: 12px; background: var(--accent-soft, #fbeee6); font-size: 13.5px; }
+.rebuild span { flex: 1; }
+.ico.missing { background: var(--bg); color: var(--muted); }

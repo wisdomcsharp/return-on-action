@@ -29,6 +29,8 @@ COLUMNS = {
     "Lighting": ["lighting", "lights"],
     "Tenure": ["tenure", "owned/leased", "ownership"],
     "Usable roof (m2)": ["usable roof (m2)", "usable roof", "roof area", "roof (m2)", "roof"],
+    "Annual electricity (kWh)": ["annual electricity (kwh)", "annual electricity", "electricity kwh/yr", "electricity (kwh/yr)", "electricity kwh"],
+    "Annual gas (kWh)": ["annual gas (kwh)", "annual gas", "gas kwh/yr", "gas (kwh/yr)", "gas kwh"],
 }
 _ALIAS = {alias: canon for canon, names in COLUMNS.items() for alias in names}
 
@@ -47,23 +49,28 @@ def classify(files: Dict[str, str]):
             continue
         rows = read_csv(text) if text.strip() else []
         head = set(rows[0].keys()) if rows else set()
-        if {"Site", "Floor area (m2)"} <= head:
-            sites.append((name, text))
-        elif {"Site", "Period", "Usage"} <= head or {"Site", "Period", "Cost (£)"} <= head:
+        if "Site" in head and "Period" in head and head & {"Usage", "Cost (£)"}:
             bills[name] = text
+        elif "Site" in head and head & {"Floor area (m2)", "Type", "Heating", "Lighting", "Tenure", "Annual electricity (kWh)", "Annual gas (kWh)"}:
+            sites.append((name, text))
         else:
             unknown.append(name)
     return sites, bills, notes, unknown
 
 
-def canonical_site(raw: str, sites: List[str]) -> Tuple[Optional[str], float]:
-    """Match a messy site label ('LDS warehouse', 'london hq ') to a known site."""
-    s = " ".join(raw.lower().split())
+def _expand(name: str) -> str:
+    s = " ".join(name.lower().split())
     for short, full in ABBREVIATIONS.items():
         s = re.sub(rf"(?<![a-z]){re.escape(short)}(?![a-z])", full, s)
+    return s
+
+
+def canonical_site(raw: str, sites: List[str]) -> Tuple[Optional[str], float]:
+    """Match a messy site label ('LDS warehouse', 'london hq ') to a known site."""
+    s = _expand(raw)
     best, score = None, 0.0
     for site in sites:
-        r = difflib.SequenceMatcher(None, s, site.lower()).ratio()
+        r = difflib.SequenceMatcher(None, s, _expand(site)).ratio()
         if r > score:
             best, score = site, r
     return (best, score) if score >= 0.6 else (None, score)
@@ -135,6 +142,14 @@ def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv"):
         steps.append(f"Period '{row.get('Period')}' → {MONTH_NAMES[period[1]-1]} {period[0]}")
         fuel = parse_fuel(row.get("Fuel", ""))
         unit = row.get("Unit", "")
+        if not fuel:
+            hint = f"{unit} {file}".lower()
+            fuel = "gas" if re.search(r"gas|therm|m3|m³", hint) else "electricity"
+            guessed = bool(re.search(r"elec|gas|therm|m3|m³", hint))
+            steps.append(f"Fuel not stated; {'taken from the ' + ('unit' if re.search(r'therm|m3|m³', unit.lower()) else 'file name') if guessed else 'assumed'}: {fuel}")
+            if not guessed and not any(x.get("fuelnote") == file for x in issues):
+                issues.append({"level": "missing", "fuelnote": file, "source": src,
+                               "text": f"{file}: no fuel column, so its readings are treated as electricity. Add a Fuel column (electricity or gas) if any are gas."})
         kwh = to_kwh(row.get("Usage", ""), unit)
         if kwh is not None and unit.strip().lower() == "mwh":
             steps.append(f"{row['Usage']} MWh → {kwh:,.0f} kWh")

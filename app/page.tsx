@@ -355,7 +355,7 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
       >
         <div className="drop-icon">↑</div>
         <b>Drag files here, or click to choose</b>
-        <small>CSV bill exports · a sites list (CSV) · notes or emails (.txt)</small>
+        <small>Whatever you have: bill exports, a list of sites, notes or emails. Anything missing is estimated and flagged.</small>
         <input ref={input} type="file" multiple accept=".csv,.txt,.md,.eml" hidden onChange={(e) => e.target.files && add(e.target.files)} />
       </div>
 
@@ -375,15 +375,15 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
         </div>
       )}
 
-      {entries.length > 0 && !kinds.includes("sites") && <div className="hint warn">Add a sites list too: a CSV with each site’s name and floor area, so we can size the actions.</div>}
-      {entries.length > 0 && !kinds.includes("bills") && <div className="hint warn">Add at least one bill export: a CSV with site, month and kWh or cost.</div>}
+      {entries.length > 0 && !kinds.includes("sites") && kinds.includes("bills") && <div className="hint">No sites list? That’s fine: the sites are taken from the bills. Add floor areas and heating later to get more actions.</div>}
+      {entries.length > 0 && !kinds.includes("bills") && kinds.includes("sites") && <div className="hint">No bills? That’s fine: energy is estimated from UK benchmarks for each site’s size, and flagged so you can replace it later.</div>}
       {error && <div className="alert">{error}</div>}
 
       <div className="create-foot">
         <label className="namefield">Report name<input value={name} onChange={(e) => setName(e.target.value)} /></label>
         <div className="row">
           <button className="btn" onClick={onCancel}>Cancel</button>
-          {entries.length === 0 && <button className="btn" onClick={useSample}>Use sample files</button>}
+          <button className="btn" onClick={useSample}>{entries.length ? "Use sample files instead" : "Try with sample files"}</button>
           <button className="btn primary" disabled={entries.length === 0} onClick={run}>Create report →</button>
         </div>
       </div>
@@ -441,6 +441,21 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
 
   // Answers from the disclosure checklist are decisions too: recorded with who, when and why.
   const decide = (items: Feedback[]) => teach([...memory.filter((m) => !items.some((n) => sameSubject(m, n))), ...items]);
+
+  // Revising the data: add or remove files, then rebuild the report from them.
+  const [draftFiles, setDraftFiles] = useState<Record<string, string>>(report.files);
+  const [rebuildError, setRebuildError] = useState("");
+  const addInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { setDraftFiles(report.files); }, [report.id]);
+  const filesChanged = JSON.stringify(Object.keys(draftFiles).sort().map((f) => [f, draftFiles[f]])) !== JSON.stringify(Object.keys(report.files).sort().map((f) => [f, report.files[f]]));
+  const rebuild = async () => {
+    setBusy(true); setRebuildError("");
+    try {
+      const r: Result = await post("/api/analyse", { files: draftFiles, feedback: memory, assumptions: pick(assume) });
+      onChange({ ...latest.current, files: draftFiles, result: r, assume: r.assumptions, pins: { include: [], exclude: [] } });
+    } catch (e: any) { setRebuildError(e.message || String(e)); }
+    finally { setBusy(false); }
+  };
 
   const redraft = async () => {
     setBusy(true);
@@ -539,7 +554,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
                   <li key={k}>
                     <div className="fx-line">
                       <button className="fx-text" onClick={() => setOpen({ source: i.source, title: i.text })}>
-                        <span className={`ico ${i.level}`}>{({ fixed: "✓", estimated: "≈", filled: "+", error: "!" } as Record<string, string>)[i.level] || "•"}</span>{i.text}
+                        <span className={`ico ${i.level}`}>{({ fixed: "✓", estimated: "≈", filled: "+", error: "!", missing: "?" } as Record<string, string>)[i.level] || "•"}</span>{i.text}
                       </button>
                       {i.ask && <button className="ask" onClick={() => { setAsking(asking === k ? null : k); setCopied(false); }}>{asking === k ? "Close" : "Ask"}</button>}
                     </div>
@@ -548,7 +563,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
                         <div className="ask-to">To: <b>{i.ask.to}</b></div>
                         <p>{i.ask.text}</p>
                         <button className="btn small" onClick={() => { navigator.clipboard?.writeText(i.ask!.text); setCopied(true); }}>{copied ? "Copied ✓" : "Copy message"}</button>
-                        <small>When the answer comes back, add it as a file to a new report.</small>
+                        <small>When the answer comes back, add it under “Built from” below and rebuild.</small>
                       </div>
                     )}
                   </li>
@@ -558,10 +573,28 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
           </div>
           <div className="filesrow">
             <span className="fr-label">Built from</span>
-            {Object.entries(report.files).map(([f, text]) => (
-              <button className="file" key={f} title="Open this file" onClick={() => setOpen({ source: { file: f, raw: text }, title: "The file exactly as uploaded" })}>{f}</button>
+            {Object.entries(draftFiles).map(([f, text]) => (
+              <span className={`file-chip ${report.files[f] === undefined ? "new" : ""}`} key={f}>
+                <button className="file" title="Open this file" onClick={() => setOpen({ source: { file: f, raw: text }, title: "The file exactly as uploaded" })}>{f}</button>
+                <button className="x" aria-label={`Remove ${f}`} title="Remove this file" disabled={busy} onClick={() => { const x = { ...draftFiles }; delete x[f]; setDraftFiles(x); }}>×</button>
+              </span>
             ))}
+            {Object.keys(report.files).filter((f) => !(f in draftFiles)).map((f) => <span key={f} className="file-chip gone"><s>{f}</s></span>)}
+            <button className="btn small" disabled={busy} onClick={() => addInput.current?.click()}>+ Add files</button>
+            <input ref={addInput} type="file" multiple accept=".csv,.txt,.md,.eml" hidden onChange={async (e) => {
+              const list = Array.from(e.target.files || []); e.target.value = "";
+              const read = await Promise.all(list.map(async (f) => [f.name, await f.text()] as const));
+              setDraftFiles((d) => ({ ...d, ...Object.fromEntries(read) }));
+            }} />
           </div>
+          {filesChanged && (
+            <div className="rebuild">
+              <span>{Object.keys(draftFiles).length ? "Files changed. Rebuild the report from these files? Your decisions and settings are kept." : "Add at least one file to rebuild the report."}</span>
+              <button className="btn small" disabled={busy} onClick={() => { setDraftFiles(report.files); setRebuildError(""); }}>Undo</button>
+              <button className="btn small primary" disabled={busy || !Object.keys(draftFiles).length} onClick={rebuild}>{busy ? "Rebuilding…" : "Rebuild report"}</button>
+            </div>
+          )}
+          {rebuildError && <div className="alert">{rebuildError}</div>}
           <div className="agent-steps">
             <span className="fr-label">How the agent built this</span>
             <ol>
@@ -920,7 +953,7 @@ function FixReadings({ issues, busy, onDecide }: { issues: Issue[]; busy: boolea
     <div className="fix-body">
       <p className="muted-p">These readings were not taken straight from a bill. Check each one: confirm it, or type the right figure from the meter or the supplier’s bill.</p>
       {issues.map((i, k) => {
-        const label = i.key ? `${i.key.site}, ${MONTH_LONG[i.key.month - 1]} ${i.key.fuel}` : i.text;
+        const label = i.key ? `${i.key.site}, ${i.key.month ? MONTH_LONG[i.key.month - 1] : "whole year,"} ${i.key.fuel}` : i.text;
         const save = (kwh?: number) => i.key && onDecide([{ type: "reading", key: i.key, label, ...(kwh != null ? { kwh } : {}) } as Feedback]);
         return (
           <div key={k} className={`fix-item ${i.resolved ? "done" : ""}`}>
@@ -932,8 +965,8 @@ function FixReadings({ issues, busy, onDecide }: { issues: Issue[]; busy: boolea
             ) : null}
             {(!i.resolved || vals[k] !== undefined) && (
               <div className="fi-actions">
-                {!i.resolved && <button className="btn small" disabled={busy} onClick={() => save()}>Looks right</button>}
-                <span className="unit-input"><input inputMode="decimal" placeholder="Correct figure" value={vals[k] ?? ""} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} /><i>kWh</i></span>
+                {!i.resolved && <button className="btn small" disabled={busy} onClick={() => save()}>{i.key?.month === 0 ? "Keep the estimate" : "Looks right"}</button>}
+                <span className="unit-input"><input inputMode="decimal" placeholder={i.key?.month === 0 ? "Actual kWh for the year" : "Correct figure"} value={vals[k] ?? ""} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} /><i>kWh</i></span>
                 <button className="btn small" disabled={busy || !Number(vals[k])} onClick={() => { save(Number(vals[k])); const v = { ...vals }; delete v[k]; setVals(v); }}>Use this</button>
                 {i.ask && <button className="link" onClick={() => setAsking(asking === k ? null : k)}>{asking === k ? "Hide message" : "Ask someone"}</button>}
               </div>

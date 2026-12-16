@@ -16,7 +16,7 @@ from typing import Any, Dict, List, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from . import llm
-from .clean import MONTH_NAMES, classify, clean_bills, extract_readings_offline, read_csv, unit_prices
+from .clean import MONTH_NAMES, canonical_site, classify, clean_bills, extract_readings_offline, read_csv, unit_prices
 from .finance import simulate
 from .reference import NEXT_STEPS, ACTIONS, DEFAULT_ASSUMPTIONS, FACTORS
 
@@ -61,20 +61,88 @@ def _num(v) -> float:
         return 0.0
 
 
+# Typical annual use per m² when a site has no bills: CIBSE TM46 (2008) energy benchmarks.
+BENCHMARKS = {"Office": {"electricity": 95, "gas": 120}, "Warehouse": {"electricity": 35, "gas": 160}}
+BENCH_SRC = "CIBSE TM46 (2008) typical energy benchmarks"
+
+
+def _site_type(raw: str) -> str:
+    return "Warehouse" if re.search(r"ware|depot|storage|distribution|logistic|industrial|w/h", raw or "", re.I) else "Office"
+
+
+def _sites_from_bills(bill_files) -> List[str]:
+    """No sites list: take the site names from the bills, merging spellings of the same site."""
+    groups: Dict[str, List[str]] = {}
+    for text in bill_files.values():
+        for r in read_csv(text):
+            raw = " ".join((r.get("Site") or "").split())
+            if raw:
+                match = canonical_site(raw, list(groups))[0]
+                groups.setdefault(match or raw, []).append(raw)
+    # Name each site by its most common spelling, preferring one that isn't all capitals.
+    return [max(set(v), key=lambda n: (not n.isupper(), v.count(n))) for v in groups.values()]
+
+
 def ingest(state: State) -> State:
     site_files, bill_files, note_files, unknown = classify(state["files"])
-    if not site_files:
-        raise MissingInput("Add a sites list: a CSV with at least Site and Floor area columns (plus Heating, Lighting, Tenure and roof area if you have them).")
-    if not bill_files:
-        raise MissingInput("Add at least one energy bill export: a CSV with Site, Period and Usage (or Cost) columns.")
-    sites = [{"name": r["Site"].strip(), "type": r.get("Type", "office") or "office", "area": _num(r.get("Floor area (m2)")),
+    if not site_files and not bill_files:
+        found = ", ".join(state["files"]) or "nothing"
+        raise MissingInput(f"I couldn't find any sites or energy use in {found}. Add either a list of your sites "
+                           "(name and floor area is enough) or a bill export (site, month, and kWh or cost). "
+                           "Notes and emails are read alongside those.")
+    issues: List[Dict[str, Any]] = []
+    sites = [{"name": " ".join(r["Site"].split()), "type": _site_type(r.get("Type") or r["Site"]), "area": _num(r.get("Floor area (m2)")),
               "heating": r.get("Heating", ""), "lighting": r.get("Lighting", ""), "tenure": r.get("Tenure", ""),
-              "roof": _num(r.get("Usable roof (m2)")), "notes": r.get("Notes", "")}
-             for _, text in site_files for r in read_csv(text) if r.get("Site", "").strip()]
+              "roof": _num(r.get("Usable roof (m2)")), "notes": r.get("Notes", ""),
+              "annual": {"electricity": _num(r.get("Annual electricity (kWh)")), "gas": _num(r.get("Annual gas (kWh)"))},
+              "row": {"file": f, "row": n, "raw": ", ".join(v for v in r.values() if v)}}
+             for f, text in site_files for n, r in enumerate(read_csv(text), start=2) if r.get("Site", "").strip()]
+    if not sites:
+        sites = [{"name": n, "type": _site_type(n), "area": 0.0, "heating": "", "lighting": "", "tenure": "", "roof": 0.0,
+                  "notes": "", "annual": {}, "row": None} for n in _sites_from_bills(bill_files)]
+        issues.append({"level": "missing", "source": {"file": next(iter(bill_files))},
+                       "text": f"No sites list, so I took {len(sites)} site{'s' if len(sites) != 1 else ''} from the bills. "
+                               "Add a sites list with floor area, heating, lighting and whether you own each site to get "
+                               "lighting, heating and solar actions."})
     names = [s["name"] for s in sites]
-    records, issues = clean_bills(bill_files, names)
+    records, more = clean_bills(bill_files, names)
+    issues += more
     for f in unknown:
         issues.append({"level": "error", "text": f"{f}: not a sites list or a bill export I recognise, skipped", "source": {"file": f}})
+
+    # Sites with no bills: use an annual figure from the sites list, or else a benchmark for the floor area.
+    years = [r["year"] for r in records]
+    year = max(set(years), key=years.count) if years else 2025
+    for s in sites:
+        if any(r["site"] == s["name"] for r in records):
+            continue
+        no_gas = re.search(r"heat pump|electric", s["heating"], re.I)
+        for fuel in ("electricity", "gas"):
+            stated = (s.get("annual") or {}).get(fuel) or 0
+            if stated:
+                annual, conf, src = stated, 0.8, s["row"]
+                how = f"Annual {fuel} from the sites list: {stated:,.0f} kWh, spread evenly over 12 months"
+                why = "given as a yearly total in the sites list, not from bills"
+            elif s["area"] and not (fuel == "gas" and no_gas):
+                kpm = BENCHMARKS[s["type"]][fuel]
+                annual, conf, src = kpm * s["area"], 0.4, {"file": BENCH_SRC, "raw": f"{s['type']}: {kpm} kWh/m² a year {fuel}"}
+                how = f"No bills: {s['type'].lower()} benchmark {kpm} kWh/m² × {s['area']:,.0f} m² = {annual:,.0f} kWh/yr, spread evenly over 12 months"
+                why = f"estimated from a typical {s['type'].lower()} of this size ({kpm} kWh/m²), not from bills"
+            else:
+                continue
+            for m in range(1, 13):
+                records.append({"site": s["name"], "year": year, "month": m, "fuel": fuel, "kwh": annual / 12, "cost": None,
+                                "confidence": conf, "source": src, "note": "", "steps": [how], "benchmark": True})
+            issues.append({"level": "estimated", "source": src, "key": {"site": s["name"], "month": 0, "fuel": fuel}, "kwh": round(annual),
+                           "text": f"{s['name']}, {fuel}: {annual:,.0f} kWh a year, {why}",
+                           "ask": {"to": "Energy supplier or bill payer",
+                                   "text": f"Hi, could you send the last 12 months of {fuel} bills for {s['name']}, or a usage export from the supplier's portal? "
+                                           f"We have estimated about {annual:,.0f} kWh a year for now and need the real figure for our emissions report. Thanks."}})
+        if not any(r["site"] == s["name"] for r in records):
+            issues.append({"level": "missing", "source": s["row"] or {"file": "sites"},
+                           "text": f"{s['name']}: no bills and no floor area, so its energy can't be estimated. Add its bills, or its floor area."})
+        if s["row"] and not s["area"]:
+            issues.append({"level": "missing", "source": s["row"], "text": f"{s['name']}: no floor area, so lighting, heating and controls can't be sized. Add it to the sites list."})
 
     mode = "rules"
     for fname, text in note_files.items():
@@ -120,7 +188,14 @@ def ingest(state: State) -> State:
         k, who = fb.get("key") or {}, fb.get("by") or "you"
         why = f": {fb['reason']}" if fb.get("reason") else ""
         for r in records:
-            if (r["site"], r["month"], r["fuel"]) == (k.get("site"), k.get("month"), k.get("fuel")):
+            if k.get("month") == 0 and r.get("benchmark") and (r["site"], r["fuel"]) == (k.get("site"), k.get("fuel")):
+                if fb.get("kwh") is not None:
+                    r["kwh"] = float(fb["kwh"]) / 12
+                    r["steps"].append(f"Year set to {float(fb['kwh']):,.0f} kWh by {who}{why}")
+                else:
+                    r["steps"].append(f"Estimate accepted by {who}{why}")
+                r["confidence"] = 1.0 if fb.get("kwh") is not None else 0.8
+            elif (r["site"], r["month"], r["fuel"]) == (k.get("site"), k.get("month"), k.get("fuel")):
                 if fb.get("kwh") is not None:
                     r["kwh"] = float(fb["kwh"])
                     r["steps"].append(f"Set to {r['kwh']:,.0f} kWh by {who}{why}")
@@ -223,23 +298,23 @@ def recommend(state: State) -> State:
         b = state["baseline"]["sites"][s["name"]]
         e, g = b["electricity"]["kwh"], b["gas"]["kwh"]
         owned = s["tenure"].lower().startswith("owned")
-        if "fluorescent" in s["lighting"].lower():
+        if "fluorescent" in s["lighting"].lower() and s["area"]:
             a = lib["led"]
             saved = e * a["lighting_share"][s["type"]] * a["saving"]
             add("led", s, -saved, 0, s["area"] * a["capex_per_m2"][s["type"]],
                 f"{e:,.0f} kWh × {a['lighting_share'][s['type']]:.0%} lighting × {a['saving']:.0%} saving = {saved:,.0f} kWh/yr", [b["electricity"]["ev_kwh"]])
-        if "boiler" in s["heating"].lower() and owned:
+        if "boiler" in s["heating"].lower() and owned and s["area"]:
             a = lib["heat_pump"]
             heat = g * a["boiler_efficiency"]
             new_e = heat / a["scop"]
             add("heat_pump", s, new_e, -g, s["area"] * a["capex_per_m2"],
                 f"Removes {g:,.0f} kWh gas; heat {heat:,.0f} kWh ÷ SCOP {a['scop']} adds {new_e:,.0f} kWh electricity",
                 [b["gas"]["ev_kwh"]])
-        if "warm-air" in s["heating"].lower():
+        if "warm-air" in s["heating"].lower() and s["area"]:
             a = lib["destrat"]
             add("destrat", s, 0, -g * a["gas_saving"], s["area"] * a["capex_per_m2"],
                 f"{g:,.0f} kWh gas × {a['gas_saving']:.0%} = {g * a['gas_saving']:,.0f} kWh/yr", [b["gas"]["ev_kwh"]])
-        if not owned:
+        if s["tenure"] and not owned and s["area"]:
             a = lib["controls"]
             add("controls", s, -e * a["elec_saving"], -g * a["gas_saving"], s["area"] * a["capex_per_m2"],
                 f"{a['gas_saving']:.0%} of {g:,.0f} kWh gas and {a['elec_saving']:.0%} of {e:,.0f} kWh electricity",
@@ -252,6 +327,8 @@ def recommend(state: State) -> State:
             add("solar", s, -gen, 0, kwp * a["capex_per_kwp"],
                 f"{kwp:,.0f} kWp (roof allows {s['roof'] * a['kwp_per_m2']:,.0f}; sized to ≤{a['max_share_of_demand']:.0%} of demand) × {a['yield_kwh_per_kwp']:.0f} kWh/kWp = {gen:,.0f} kWh/yr",
                 [b["electricity"]["ev_kwh"]])
+        if not e:
+            continue
         a = lib["tariff"]
         add("tariff", s, 0, 0, 0, f"{e:,.0f} kWh switched to a green tariff: reported emissions near zero, costs +{a['premium_per_kwh']*100:.1f}p/kWh",
             [b["electricity"]["ev_t"]], premium=e * a["premium_per_kwh"])
@@ -505,7 +582,10 @@ def disclose(state: State) -> State:
         "sections": [
             {"id": "boundary", "title": "What is covered",
              "text": f"{len(sites)} UK sites under the company's operational control, {area:,.0f} m² of floor area, {period}. "
-                     "Energy is from supplier bills; sites without a full year are scaled up to twelve months."},
+                     + ("Energy is from supplier bills; sites without a full year are scaled up to twelve months."
+                        if not any(r.get("benchmark") for r in recs) else
+                        "Energy is from supplier bills where there are any; sites without bills are estimated and flagged below. "
+                        "Sites without a full year of bills are scaled up to twelve months.")},
             {"id": "energy", "title": "Energy use", "rows": [
                 *[{"label": f"{x['name']}", "ev": [base[x['name']]['electricity']['ev_kwh'], base[x['name']]['gas']['ev_kwh']], "cols": ["Electricity kWh", "Gas kWh"]} for x in sites],
                 {"label": "Total energy, electricity + gas", "ev": ["kwh:total"], "total": True}]},
