@@ -1,52 +1,185 @@
-# Return on Action
+<p align="center">
+  <img src="docs/banner.svg" alt="Return on Action: open-source carbon accounting agent that turns energy bills into Scope 1, 2 and 3 emissions, a costed decarbonisation plan and SECR, UK SRS and CSRD disclosure drafts" width="100%">
+</p>
 
-Turn a pile of energy bills, a sites list and a few emails into a costed carbon plan, a board business case and an emissions disclosure, with every number traceable to its source.
+<p align="center">
+  <a href="https://github.com/wisdomcsharp/return-on-action/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/wisdomcsharp/return-on-action/actions/workflows/tests.yml/badge.svg"></a>
+  <img alt="Python 3.9+" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
+  <img alt="Next.js 15" src="https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white">
+  <img alt="LangGraph" src="https://img.shields.io/badge/agent-LangGraph-1C3C3C">
+  <img alt="DESNZ 2025 factors" src="https://img.shields.io/badge/emission%20factors-DESNZ%202025-db7a30">
+  <img alt="Maps to SECR, UK SRS, CSRD, CDP, TCFD" src="https://img.shields.io/badge/maps%20to-SECR%20%C2%B7%20UK%20SRS%20%C2%B7%20CSRD%20%C2%B7%20CDP%20%C2%B7%20TCFD-464668">
+</p>
 
-It answers three questions: **what should we do next, what is the impact, and what is the return?**
+<p align="center">
+  <b>An open-source carbon accounting agent for UK organisations.</b><br>
+  It reads the energy bills, fuel cards, F-gas logs and emails you already have, works out Scope 1, 2 and 3 emissions,<br>
+  builds a costed decarbonisation plan within your budget, and drafts the disclosure, with every figure traceable to its source.
+</p>
 
-**Live demo:** [return-on-action.vercel.app](https://return-on-action.vercel.app) (private; password required)
+<p align="center">
+  <a href="https://return-on-action.vercel.app"><b>Live demo</b></a> (password protected) ·
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#faq">FAQ</a>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="docs/screenshots/overview.png" alt="Report overview: £208k invested saves £29k a year and cuts emissions by 10%, with the three steps Your data, Best plan and Reports" width="92%">
+</p>
+
+## Why
+
+Carbon reporting usually starts with weeks of spreadsheet work: supplier exports in different formats, missing months, estimated bills, a meter reading with an extra zero. The result is a number that's hard to check, and a list of "opportunities" with no prices on them.
+
+Return on Action does that work in minutes and shows its working. It answers the three questions a board actually asks: **what should we do next, what will it cut, and what's the return?**
 
 ## What it does
 
-1. **Reads messy data.** Bill exports from any supplier, a sites list, free-text emails. It fixes duplicates, typos, mixed formats and estimated bills, and fills gaps from the emails. Every fix is listed.
-2. **Works out the footprint.** Scope 1 and 2 per site, using official UK emission factors.
-3. **Recommends actions.** LED, heat pumps, solar, heating controls and more, based on each site's facts.
-4. **Prices the plan.** Payback, net value and the best set of actions within a budget. Change any assumption and it re-plans instantly.
-5. **Writes the reports.** A one-page board case, and a disclosure draft with a checklist of what to confirm before publishing.
-6. **Counts what's beyond energy.** Fuel-card exports, heating oil and LPG, refrigerant top-ups, water bills, waste registers and travel exports are counted row by row with the UK government's 2025 conversion factors (full set). Each factor names the sheet and row it came from. Other fuels, vehicles and refrigerants go into Scope 1 and the total, and vehicle fuel into the SECR energy figure. Water, waste and travel are reported as Scope 3, beside the total. What can't be counted (an email mentioning the vans, a supplier asking about plastics) becomes an item to triage, with its source, an owner and a drafted message, and the disclosure flags it until the records arrive. It connects data too: water bills joined to floor areas show which site may have a leak.
-7. **Maps to the frameworks.** The disclosure draft shows what the report already answers for SECR, UK SRS, CSRD (ESRS E1), CDP and TCFD, requirement by requirement, with links to the evidence. Gaps get a fix in the app or a drafted request to whoever holds the answer. It also reads the company's own board minutes, risk registers and policies, quoting the passage behind each match. Anyone can type an answer for a gap; it's recorded with their name and the date and shown as stated by the team, not evidenced. It's a map of the climate requirements, not a compliance check, and it never claims governance, risk or scenario work from bills.
-8. **Answers questions.** Ask anything about a report. Answers come only from its data: every sentence cites its evidence, a sentence using a figure that isn't in the report is removed, and what the data can't answer is said.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-Click any number to see how it was calculated and the file and row it came from.
+**Cleans messy data**<br>
+Bill exports from any supplier, sites lists, emails, PDFs, Excel and photos of bills. Duplicates, typos, mixed units (kWh, MWh, therms) and estimated bills are fixed, missing months are filled from emails, and every fix is listed.
 
-Try it with **a sample company**: each click makes up a new one (2 to 5 UK sites, a year of messy bills, an email, and often fuel cards, an F-gas log, a waste register or travel), so no two demo reports are the same. It reads CSV, Excel, PDF bills, and photos or scans of bills (these need the AI). It works with whatever you have. Bills without a sites list, a sites list without bills (energy is then estimated from CIBSE TM46 benchmarks for each site's size), or both. Anything estimated is flagged, and you can add or remove files later and rebuild the report.
+</td>
+<td width="50%" valign="top">
 
-## Built to be trusted
+**Works out the footprint**<br>
+Scope 1 and 2 emissions per site, location-based and market-based, using the UK government's 2025 conversion factors and the GHG Protocol's operational control boundary.
 
-- **Sourced defaults.** Prices, costs and factors come from official UK data where it exists, and every figure is labelled with its source.
-- **AI is checked.** Any number the AI writes must exist in the data; if it doesn't, the rules-based text is used instead.
-- **It learns from your team.** Quotes, corrections and rejected actions are recorded with who, when and why, shared by everyone who signs in, and used in every report.
-- **No made-up figures.** Anything the data can't support (market-based Scope 2, Scope 3) is shown as a task, not a number.
+</td>
+</tr>
+<tr>
+<td valign="top">
 
-## Stack
+**Counts everything beyond energy**<br>
+Fleet fuel, heating oil, LPG, refrigerant top-ups, water, waste and business travel, row by row with official factors. What can't be counted yet becomes a task with an owner and a drafted request.
 
-Next.js and TypeScript in front. A Python agent behind it, built with LangGraph and served by FastAPI:
+</td>
+<td valign="top">
 
+**Builds the plan that pays back**<br>
+LED lighting, heating controls, heat pumps, solar PV and more, costed per site. It picks the best set of actions within your budget by net present value, and re-plans as you change any assumption.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Writes the reports**<br>
+A one-page board business case, and an emissions disclosure draft with a checklist of what to confirm before publishing.
+
+</td>
+<td valign="top">
+
+**Maps to the frameworks**<br>
+Requirement by requirement for SECR, UK SRS (IFRS S2), CSRD (ESRS E1), CDP and TCFD. It reads board minutes and policies for governance and risk evidence, quoting the passage it found.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Answers questions from the data**<br>
+Ask anything about a report. Every sentence cites its source, any figure that isn't in the report is removed, and what to do comes back as steps, each with an owner.
+
+</td>
+<td valign="top">
+
+**Learns from your team**<br>
+Supplier quotes, corrected readings, typed answers and rejected actions are recorded with who, when and why, and used in every report after.
+
+</td>
+</tr>
+</table>
+
+## See it
+
+<p align="center">
+  <img src="docs/screenshots/data.png" alt="Energy by month for each site, emissions by site, and emissions beyond electricity and gas: water, refrigerants and fleet, counted with DESNZ 2025 factors" width="92%">
+  <br><sub><b>Your data.</b> Monthly energy by site, emissions by site, and what's beyond electricity and gas. Every underlined number opens its calculation.</sub>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="docs/screenshots/plan.png" alt="The best plan: budget, assumptions, and each action with its net value, cost, payback and tonnes of CO2e saved" width="80%">
+  <br><sub><b>Best plan.</b> Each action with its cost, payback, net value and tonnes saved. Tick or untick any of them and the plan updates instantly.</sub>
+</p>
+
+<br>
+
+<p align="center">
+  <img src="docs/screenshots/frameworks.png" alt="UK SRS requirements matched to the report: Scope 1 covered, Scope 2 and 3 partly covered, targets missing, actions and capital evidenced from board minutes" width="80%">
+  <br><sub><b>Frameworks map.</b> What the report already answers for UK SRS, with evidence from the data and quotes from the company's own documents.</sub>
+</p>
+
+<br>
+
+<table>
+<tr>
+<td width="64%" valign="top"><img src="docs/screenshots/ask.png" alt="Ask: what's still missing for UK SRS, answered with citations and a list of steps, each with an owner"><br><sub><b>Ask.</b> Answers only from the report, every sentence cited, with what to do as steps.</sub></td>
+<td width="36%" valign="top"><img src="docs/screenshots/evidence.png" alt="Where this comes from: London HQ electricity emissions, 79.9 tCO2e, worked out as kWh times the emission factor"><br><sub><b>Every number is traceable.</b> Click a figure to see its formula, inputs and source rows.</sub></td>
+</tr>
+</table>
+
+## How it works
+
+A Python agent built with [LangGraph](https://github.com/langchain-ai/langgraph), behind a Next.js app. Each step writes every number it produces to an evidence store, so any figure can be traced back to a file, a row and a formula.
+
+```mermaid
+flowchart LR
+    A[Bills, sites, emails,<br>PDFs, photos] --> B(ingest<br>clean and extract)
+    B --> C(footprint<br>Scope 1, 2, 3)
+    C --> D(recommend<br>actions per site)
+    D --> E(simulate<br>NPV, best plan)
+    E --> F(brief<br>board case)
+    F --> G(disclose<br>disclosure draft)
+    G --> H(uncover<br>also found,<br>frameworks map)
 ```
-ingest → footprint → recommend → simulate → brief → disclose → uncover
-```
 
-The AI steps use OpenAI and are optional; without a key the agent runs on rules and says so. Reports and decisions are stored in Postgres (Neon) when a database is connected, and in the browser otherwise.
+The AI steps (reading photos and messy text, writing the brief, answering questions) are optional. Without an API key the agent runs on rules and says so. With one, nothing the AI writes is trusted on its own: every number it uses must exist in the data, and every answer must cite the report.
 
-## Run it
+## What it reads
+
+| Source | Examples | Counted as |
+|---|---|---|
+| Energy bills | Supplier CSV or Excel exports, PDF bills, photos of bills | Electricity (Scope 2) and gas (Scope 1), by site and month |
+| Sites list | Name, floor area, building type, heating | Intensity per m², and CIBSE TM46 benchmarks where bills are missing |
+| Fuel and fleet | Fuel-card exports, heating oil and LPG deliveries, mileage | Scope 1, and energy use for SECR |
+| Refrigerants | F-gas logs: R410A, R32, R134a, R404A, R407C and R22 top-ups | Scope 1 |
+| Water, waste, travel | Water bills, waste registers by stream and route, flights, rail, taxis, hotels | Scope 3, reported beside the Scope 1 and 2 total |
+| Documents | Board minutes, risk registers, policies, emails | Evidence for governance, risk, targets and transition plans |
+
+## Sources and standards
+
+- **Emission factors:** [UK government GHG conversion factors for company reporting 2025](https://www.gov.uk/government/collections/government-conversion-factors-for-company-reporting) (DESNZ, full set). Each factor in the code names the sheet and row it was read from.
+- **Boundary:** GHG Protocol Corporate Standard, operational control.
+- **Prices and costs:** DESNZ quarterly energy prices, DESNZ solar PV cost data and Feed-in Tariff load factors, each figure labelled with its source in the app.
+- **Frameworks mapped:** SECR (Streamlined Energy and Carbon Reporting), UK Sustainability Reporting Standards S1 and S2, CSRD with ESRS E1, CDP climate change, and TCFD (now carried on in IFRS S2).
+
+The frameworks view maps climate requirements to the report's data. It isn't a compliance check or legal advice.
+
+## Quick start
 
 ```bash
+git clone https://github.com/wisdomcsharp/return-on-action.git
+cd return-on-action
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt uvicorn
 npm install
-npm run dev      # web on :3000, agent on :8000
+npm run dev      # app on http://localhost:3000, agent on :8000
 ```
 
-Open `http://localhost:3000`. Optional settings go in a `.env.local` file (see `.env.example`):
+Click **Try with a sample company** to see a full report straight away. Each sample is made up, with a year of deliberately messy data.
+
+<details>
+<summary><b>Settings</b> (all optional, in <code>.env.local</code>)</summary>
+<br>
 
 | Variable | What it does |
 |---|---|
@@ -55,7 +188,11 @@ Open `http://localhost:3000`. Optional settings go in a `.env.local` file (see `
 | `DATABASE_URL` | Postgres connection string; turns on shared team storage |
 | `DEMO_PASSWORD` | Puts the app behind a sign-in page; everyone with the password shares one workspace |
 
-## Project layout
+</details>
+
+<details>
+<summary><b>Project layout</b></summary>
+<br>
 
 ```
 api/                    Python, served by FastAPI (on Vercel, api/index.py is the function)
@@ -78,18 +215,60 @@ components/             One file per part of the screen: ReportView, Plan, Fixes
 lib/                    Types, formatting and the API client shared by the components
 tests/                  pytest, one file per area; conftest.py holds the shared sample report
 data/sample/            The fixed sample company
+docs/                   README banner and screenshots
 ```
+
+</details>
 
 ## Tests
 
 ```bash
-npm test          # 123 tests, rules only: fast, free, same answer every time
-npm run test:ai   # the same tests with the AI steps on (uses the key in .env.local)
+npm test          # 125 tests, rules only: fast, free, same answer every time
+npm run test:ai   # the same tests with the AI steps on
 npm run typecheck
 ```
 
-They cover data cleaning, the footprint, plan quality, the disclosure, items beyond energy and their factors, documents and typed answers, the framework map, answers to questions, and that every number in the reports comes from the data. They run on every push (GitHub Actions).
+They cover data cleaning, the footprint, plan quality, the disclosure, emissions beyond energy and their factors, document evidence and typed answers, the frameworks map, answers to questions, and that every number in a report comes from the data. They run on every push.
+
+## FAQ
+
+<details>
+<summary><b>How do I calculate Scope 1 and Scope 2 emissions from energy bills?</b></summary>
+<br>
+Multiply each site's kWh by that year's conversion factor: natural gas burned on site is Scope 1, and purchased electricity is Scope 2. For 2025 the UK factors are 0.18296 kgCO2e per kWh for natural gas (gross calorific value) and 0.17700 for grid electricity. The hard part is the data: duplicate rows, estimated bills, missing months and typos. Return on Action cleans those first and shows each correction.
+</details>
+
+<details>
+<summary><b>Does it calculate Scope 3?</b></summary>
+<br>
+Yes, for what's in your files: water supply and treatment, waste by stream and route, and business travel (flights with radiative forcing, rail, taxis, mileage claims and hotel nights). Categories it can't calculate, such as purchased goods and services, are listed as gaps with a drafted request, not estimated.
+</details>
+
+<details>
+<summary><b>Is it a SECR or UK SRS compliance tool?</b></summary>
+<br>
+No. It produces a disclosure draft and shows, requirement by requirement, what the report already answers, what's missing and who can provide it. A person still reviews and signs off the disclosure.
+</details>
+
+<details>
+<summary><b>Can it read PDF bills and photos?</b></summary>
+<br>
+Yes. Text PDFs and Excel files are read directly. Scanned PDFs and photos of bills need the AI step switched on, and every figure it reads is checked before it's used.
+</details>
+
+<details>
+<summary><b>Does it need OpenAI?</b></summary>
+<br>
+No. Without an API key it runs entirely on rules: cleaning, the footprint, the plan, the reports and the frameworks map all work. The AI adds reading photos and free text, a written brief, and answers to open questions.
+</details>
+
+## Who it's for
+
+- **Energy and sustainability managers** who need a defensible footprint and a plan the finance team will fund.
+- **ESG and energy consultants** who want the data cleaning done before the analysis starts.
+- **Finance teams** preparing SECR or UK SRS climate disclosures.
+- **Developers** building carbon accounting or energy management software who want a traceable, tested reference.
 
 ---
 
-Sample data is for a fictional company.
+<sub>Sample data is for fictional companies. Figures are estimates for planning: check quotes and factors before making investment or reporting decisions.</sub>
