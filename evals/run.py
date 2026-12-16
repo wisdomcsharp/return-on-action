@@ -22,7 +22,7 @@ results = []
 
 
 def check(name, ok, detail=""):
-    results.append(ok)
+    results.append(bool(ok))
     print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail and not ok else ""))
 
 
@@ -236,6 +236,20 @@ fake = {"answer": [{"text": "Leeds emits 4,321,987 tCO2e.", "refs": ["ev:t:total
                    {"text": f"The total is {rf['baseline']['total_t']:,.0f} tCO2e.", "refs": ["ev:t:total"]}], "gaps": ""}
 c = _clean(fake, ctx, [])
 check("a sentence with a number not in the report is removed", c["dropped"] == 2 and len(c["answer"]) == 1, str(c))
+
+print("Frameworks: what the report answers, and what's missing")
+fwk = rf["frameworks"]
+req = {x["id"]: x for x in fwk["requirements"]}
+check("all five frameworks are mapped, each with an official source", {f["id"] for f in fwk["frameworks"]} == {"secr", "uksrs", "esrs", "cdp", "tcfd"} and all(f["url"].startswith("https://") for f in fwk["frameworks"]))
+check("measured items are covered, with evidence", req["method"]["status"] == "covered" and req["intensity"]["status"] == "covered" and bool(req["intensity"]["refs"]))
+check("unmeasured fleet and refrigerant keep Scope 1 'partly', pointing at Also found", req["scope1"]["status"] == "partial" and any(x.startswith("found:") for x in req["scope1"]["refs"]))
+check("governance and scenario analysis are never claimed from bills", req["governance"]["status"] == "missing" and req["scenario"]["status"] == "missing")
+check("every gap has a drafted request to an owner, or a fix in the app", all((x["ask"] and x["ask"]["to"]) or x["fix"] for x in fwk["requirements"] if x["status"] != "covered"))
+check("SECR doesn't ask for Scope 3; UK SRS does", not req["scope3"]["asks"]["secr"] and req["scope3"]["asks"]["uksrs"])
+done = run(sample_files(), [{"type": "target", "base_year": 2025, "cut": 0.42, "by_year": 2030}, {"type": "scope3"}])
+dreq = {x["id"]: x for x in done["frameworks"]["requirements"]}
+check("setting a target in the checklist covers the targets requirement", dreq["targets"]["status"] == "covered")
+check("summary counts add up", all(v["covered"] + v["partial"] + v["missing"] == v["asked"] for v in fwk["summary"].values()))
 
 print("Team storage")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))

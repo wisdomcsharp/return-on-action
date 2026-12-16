@@ -72,7 +72,12 @@ type Result = {
   scenario: { actions: Action[]; portfolio: any }; brief: any; evidence: Record<string, Evidence>;
   trace: { node: string; summary: string; mode: string }[]; learned: string[]; assumptions: any; ai: boolean; model: string | null;
   found?: Found[];
+  frameworks?: Frameworks;
 };
+type FwReq = { id: string; title: string; what: string; asks: Record<string, string | null>; pillar: string; owner: string;
+  status: "covered" | "partial" | "missing"; detail: string; refs: string[]; fix: Need["id"] | null; ask: { to: string; text: string } | null };
+type Frameworks = { frameworks: { id: string; name: string; full: string; status: string; source: string; url: string }[];
+  requirements: FwReq[]; summary: Record<string, { asked: number; covered: number; partial: number; missing: number }> };
 type Issue = {
   level: string; text: string; source: Source; ask?: { to: string; text: string };
   key?: ReadingKey; kwh?: number; resolved?: { how: "confirmed" | "corrected"; by: string; kwh?: number | null };
@@ -90,7 +95,7 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 13; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 14; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
@@ -449,7 +454,7 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
 
 /* ───────────────────────── One report ───────────────────────── */
 
-type View = "data" | "plan" | "report" | "found";
+type View = "data" | "plan" | "report";
 
 function ReportView({ report, meta, memory, remember, onChange }: { report: Report; meta: Meta | null; memory: Feedback[]; remember: (m: Feedback[]) => void; onChange: (r: Report) => void }) {
   const [view, setView] = useState<View>("plan");
@@ -532,6 +537,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
     else if (kind === "found") { const c = found.find((x) => x.id === id); if (c) setOpen({ source: c.source, title: c.title }); }
     else if (kind === "file") setOpen({ source: { file: id, raw: report.files[id] }, title: "The file exactly as uploaded" });
     else if (kind === "decision") setShowDecisions(true);
+    else if (kind === "fw") { const r = result.frameworks?.requirements.find((x) => x.id === id); if (r) setOpen({ source: { file: "Frameworks", raw: `${r.status === "covered" ? "Covered" : r.status === "partial" ? "Partly covered" : "Missing"}: ${r.detail}` }, title: r.title }); }
   };
   const refLabel = (ref: string) => {
     const [kind, ...rest] = ref.split(":"); const id = rest.join(":");
@@ -540,6 +546,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
     if (kind === "issue") return result.issues[Number(id)]?.text || "A data fix";
     if (kind === "found") return found.find((x) => x.id === id)?.title || "Also found";
     if (kind === "decision") return "A recorded decision";
+    if (kind === "fw") return `Frameworks: ${result.frameworks?.requirements.find((x) => x.id === id)?.title || id}`;
     return id;
   };
   // Triage is a decision like any other (who, when, why), but it needs no re-run: only the card changes.
@@ -582,25 +589,13 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
       </section>
 
       <nav className="stepper">
-        <Step id="data" n={1} title="Your data" sub={`${Object.keys(report.files).length} files · ${fixes} fixes`} active={view === "data"} onClick={() => setView("data")} />
+        <Step id="data" n={1} title="Your data" sub={`${Object.keys(report.files).length} files · ${fixes} fixes${toTriage ? ` · ${toTriage} also found` : ""}`} active={view === "data"} onClick={() => setView("data")} />
         <Step id="plan" n={2} title="Best plan" sub={`${p.ids.length} actions · ${gbpk(p.capex)}`} active={view === "plan"} onClick={() => setView("plan")} />
         <Step id="report" n={3} title="Reports" sub="Board case · Disclosure" active={view === "report"} onClick={() => setView("report")} />
-        <Step id="found" n={4} title="Also found" sub={found.length ? `${toTriage} of ${found.length} open` : "Nothing beyond energy"} active={view === "found"} onClick={() => setView("found")} />
       </nav>
 
       <AskBox report={report} memory={memory} openRef={openRef} refLabel={refLabel} />
 
-      {view === "found" && (
-        <section className="card">
-          <h3 className="h">Also found <small>beyond electricity and gas · not counted in the figures above</small></h3>
-          {found.length === 0 ? (
-            <div className="hint">Nothing beyond electricity and gas in these files. Add water bills, fuel cards, waste records, travel exports or supplier emails under <button className="link" onClick={() => setView("data")}>Your data</button> and they’ll show up here, each with where it came from and who should own it.</div>
-          ) : <div className="hint-row">Each item keeps its source and a suggested owner. Draft a message to them, or dismiss it; a dismissal is recorded with who and when.</div>}
-          <div className="found-list">
-            {found.map((c) => <FoundCard key={c.id} c={c} onSource={() => setOpen({ source: c.source, title: c.title })} onTriage={(st) => triage(c, st)} />)}
-          </div>
-        </section>
-      )}
 
       {view === "plan" && (
         <section className="card">
@@ -678,6 +673,15 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
               </ul>
             </div>
           </div>
+          {found.length > 0 && (
+            <div className="also">
+              <h3 className="h">Also in your files <small>beyond electricity and gas · not counted in the figures</small></h3>
+              <div className="hint-row">Each item keeps its source and a suggested owner. Draft a message to them, or dismiss it.</div>
+              <div className="found-list">
+                {found.map((c) => <FoundCard key={c.id} c={c} onSource={() => setOpen({ source: c.source, title: c.title })} onTriage={(st) => triage(c, st)} />)}
+              </div>
+            </div>
+          )}
           <div className="filesrow">
             <span className="fr-label">Built from</span>
             {Object.entries(draftFiles).map(([f, text]) => (
@@ -721,8 +725,11 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
       {view === "report" && (
         <div className="doc-tabs no-print" role="tablist">
           <button role="tab" aria-selected={doc === "board"} className={doc === "board" ? "on" : ""} onClick={() => setDoc("board")}>Board case <small>for a decision</small></button>
-          <button role="tab" aria-selected={doc === "disclosure"} className={doc === "disclosure" ? "on" : ""} onClick={() => setDoc("disclosure")}>Disclosure draft <small>SECR, CDP and similar</small></button>
+          <button role="tab" aria-selected={doc === "disclosure"} className={doc === "disclosure" ? "on" : ""} onClick={() => setDoc("disclosure")}>Disclosure draft <small>with SECR, UK SRS, CSRD, CDP, TCFD</small></button>
         </div>
+      )}
+      {view === "report" && doc === "disclosure" && result.frameworks && (
+        <FrameworksView fw={result.frameworks} openRef={openRef} refLabel={refLabel} onFix={setFixing} />
       )}
       {view === "report" && doc === "disclosure" && (
         <DisclosureView d={result.disclosure} ev={ev} open={setOpen} actions={result.scenario.actions} p={p} total={result.baseline.total_t} onFix={setFixing} />
@@ -1351,6 +1358,7 @@ function suggestions(res: Result): string[] {
   const item = (res.found || []).find((c) => c.status !== "dismiss");
   const qs = [
     biggest && `Why does ${biggest} emit the most?`,
+    res.frameworks && "What’s still missing for UK SRS, and who can provide it?",
     est?.key && (est.key.month ? `How sure are we about ${est.key.site}’s ${MONTH_LONG[est.key.month - 1]} ${est.key.fuel}?` : `How sure are we about ${est.key.site}’s ${est.key.fuel} estimate?`),
     item && `What should we do about ${item.category.toLowerCase()} ${item.sites.length === 1 ? `at ${item.sites[0]}` : "across our sites"}?`,
     top && `Is ${top.name} at ${top.site} worth ${gbp(top.capex)}?`,
@@ -1432,5 +1440,71 @@ function FoundCard({ c, onSource, onTriage }: { c: Found; onSource: () => void; 
         )}
       </div>
     </div>
+  );
+}
+
+/* ───────────────────────── Frameworks ───────────────────────── */
+
+const FW_ICON: Record<string, string> = { covered: "✓", partial: "◐", missing: "○" };
+const FW_WORD: Record<string, string> = { covered: "Covered", partial: "Partly", missing: "Missing" };
+
+function FrameworksView({ fw, openRef, refLabel, onFix }: { fw: Frameworks; openRef: (r: string) => void; refLabel: (r: string) => string; onFix: (id: Need["id"]) => void }) {
+  const [sel, setSel] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const f = fw.frameworks.find((x) => x.id === sel);
+  const key = sel === "tcfd" ? "uksrs" : sel || "";
+  const rows = fw.requirements.filter((r) => r.asks[key]);
+  return (
+    <section className="card fw no-print">
+      <div className="eyebrow">Frameworks · what this draft already answers</div>
+      <p className="fw-note">{sel ? "" : "Click a framework to see each requirement. "}A map, not a compliance check: the climate requirements of each framework, at headline level, matched to this report’s data.</p>
+      <div className="fw-cards" role="tablist">
+        {fw.frameworks.map((x) => {
+          const s = fw.summary[x.id];
+          return (
+            <button key={x.id} role="tab" aria-selected={sel === x.id} className={`fw-card ${sel === x.id ? "on" : ""}`} onClick={() => setSel(sel === x.id ? null : x.id)}>
+              <b>{x.name}</b>
+              <span className="fw-bar"><i className="covered" style={{ flex: s.covered }} /><i className="partial" style={{ flex: s.partial }} /><i className="missing" style={{ flex: s.missing }} /></span>
+              <small>{s.covered} covered · {s.partial} partly · {s.missing} missing</small>
+            </button>
+          );
+        })}
+      </div>
+      {f && <>
+      <div className="fw-head">
+        <div><b>{f.full}</b><p>{f.status}</p></div>
+        <a href={f.url} target="_blank" rel="noreferrer">{f.source} ↗</a>
+      </div>
+      <table className="fw-table">
+        <thead><tr><th>Requirement</th><th>{sel === "tcfd" ? "TCFD pillar" : `Where ${f.name} asks`}</th><th>In this report</th><th /></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <Fragment key={r.id}>
+              <tr className={`fw-row ${r.status}`}>
+                <td><span className={`fw-st ${r.status}`} title={FW_WORD[r.status]}>{FW_ICON[r.status]}</span><b>{r.title}</b><small>{r.what}</small></td>
+                <td className="fw-ref">{sel === "tcfd" ? r.pillar : r.asks[key]}</td>
+                <td><span className={`fw-word ${r.status}`}>{FW_WORD[r.status]}</span> {r.detail}
+                  {r.refs.map((x, i) => <button key={x} className="cite" title={refLabel(x)} onClick={() => openRef(x)}>{i + 1}</button>)}</td>
+                <td className="fw-act">
+                  {r.fix && <button className="btn small primary" onClick={() => onFix(r.fix!)}>Fix in app</button>}
+                  {r.ask && r.status !== "covered" && <button className="btn small" onClick={() => { setAsking(asking === r.id ? null : r.id); setCopied(false); }}>{asking === r.id ? "Close" : "Ask"}</button>}
+                </td>
+              </tr>
+              {asking === r.id && r.ask && (
+                <tr className="fw-askrow"><td colSpan={4}>
+                  <div className="ask-box">
+                    <div className="ask-to">To: <b>{r.ask.to}</b></div>
+                    <p>{r.ask.text}</p>
+                    <button className="btn small" onClick={() => { navigator.clipboard?.writeText(r.ask!.text); setCopied(true); }}>{copied ? "Copied ✓" : "Copy message"}</button>
+                  </div>
+                </td></tr>
+              )}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+      </>}
+    </section>
   );
 }

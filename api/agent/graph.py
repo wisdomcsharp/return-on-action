@@ -38,6 +38,7 @@ class State(TypedDict, total=False):
     learned: List[str]
     disclosure: Dict[str, Any]
     found: List[Dict[str, Any]]
+    frameworks: Dict[str, Any]
 
 
 def _ev(state: State, id: str, label: str, value, unit: str, formula: str = "", inputs=None, sources=None, confidence=1.0):
@@ -688,6 +689,8 @@ def uncover_node(state: State) -> State:
         if sec["id"] == "scope1" and s1:
             sec["gaps"] = (sec.get("gaps") or []) + [{"text": f"Not counted yet: {c['title']} (from {c['source']['file']}; see Also found)", "source": c["source"]} for c in s1]
     state["found"] = cards
+    from .frameworks import assess  # which framework requirements this report answers, now that everything is known
+    state["frameworks"] = assess(state)
     n = len(cards)
     _trace(state, "uncover", f"{n} item{'s' if n != 1 else ''} beyond electricity and gas, each with its source and an owner" if n
            else "Nothing beyond electricity and gas in these files", mode)
@@ -717,4 +720,4 @@ def run(files: Dict[str, str], feedback=None, assumptions=None) -> Dict:
     state = GRAPH.invoke({"files": files, "feedback": feedback or [], "assumptions": assumptions or {},
                           "evidence": {}, "trace": [], "learned": []})
     return {k: state[k] for k in ("sites", "issues", "baseline", "actions", "scenario", "brief", "evidence", "library",
-                                  "trace", "learned", "assumptions", "disclosure", "found")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}
+                                  "trace", "learned", "assumptions", "disclosure", "found", "frameworks")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}

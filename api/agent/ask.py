@@ -43,6 +43,9 @@ def context(res: Dict[str, Any], files: List[str]) -> Dict[str, Any]:
         "data_fixes": [{"ref": f"issue:{i}", "kind": x.get("level"), "text": x.get("text")} for i, x in enumerate(res.get("issues") or [])],
         "also_found": [{"ref": f"found:{c['id']}", "category": c["category"], "scope": c["scope"], "title": c["title"], "detail": c["detail"],
                         "owner": c["owner"], "status": c.get("status")} for c in res.get("found") or []],
+        "frameworks": [{"ref": f"fw:{r['id']}", "requirement": r["title"], "status": r["status"], "detail": r["detail"],
+                        "asked_by": {k: v for k, v in r["asks"].items() if v}} for r in (res.get("frameworks") or {}).get("requirements", [])],
+        "framework_status": [{"framework": f["name"], "status": f["status"]} for f in (res.get("frameworks") or {}).get("frameworks", [])],
         "disclosure": {"period": (res.get("disclosure") or {}).get("period"),
                        "measured_share": (res.get("disclosure") or {}).get("measured_share"),
                        "still_needed": [n["title"] for n in (res.get("disclosure") or {}).get("needs", []) if not n.get("done")]},
@@ -53,7 +56,7 @@ def context(res: Dict[str, Any], files: List[str]) -> Dict[str, Any]:
 
 
 def refs_in(ctx: Dict[str, Any], decisions: List[Dict]) -> set:
-    found = set(re.findall(r'"((?:ev|action|issue|found|file):[^"]+)"', json.dumps(ctx)))
+    found = set(re.findall(r'"((?:ev|action|issue|found|file|fw):[^"]+)"', json.dumps(ctx)))
     return found | {f"decision:{i}" for i in range(len(decisions))}
 
 
