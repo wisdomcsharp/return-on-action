@@ -127,5 +127,11 @@ needs_ask = [i for i in r["issues"] if i["level"] in ("estimated", "filled") or 
 check("every uncertain reading has a drafted request", needs_ask and all(i.get("ask", {}).get("text") for i in needs_ask))
 check("requests go to the person who sent the figure", any(i["ask"]["to"] == "Facilities Manager" for i in needs_ask if i["level"] == "filled"))
 
+print("Team storage")
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
+import store  # noqa: E402
+check("the same password always maps to the same team", store.team_for("abc") == store.team_for("abc"))
+check("different passwords never share a team", store.team_for("abc") != store.team_for("abd") and store.team_for("") == "local")
+
 print(f"\n{sum(results)}/{len(results)} passed · {mode}" + (f" · {llm.model()}" if llm.enabled() else ""))
 sys.exit(0 if all(results) else 1)

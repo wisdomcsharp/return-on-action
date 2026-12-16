@@ -463,3 +463,8 @@ button.file:hover { border-color: var(--accent); color: var(--accent-deep); }
 .off-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(252,250,246,.45); box-shadow: 0 0 0 3px rgba(252,250,246,.1); }
 @media (prefers-reduced-motion: reduce) { .ai-badge, .ai-badge::before, .ai-orb i, .ai-orb b, .ai-text strong, .ai-badge .ai-text::after { animation: none; } }
 @media print { .ai-badge::before, .ai-badge::after { display: none; } .ai-badge { color: inherit; } }
+
+.saveline { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+.saveline i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+.saveline.on { color: var(--slate); }
+.saveline.on i { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }

@@ -18,7 +18,7 @@ Click any number to see how it was calculated and the file and row it came from.
 
 - **Sourced defaults.** Prices, costs and factors come from official UK data where it exists, and every figure is labelled with its source.
 - **AI is checked.** Any number the AI writes must exist in the data; if it doesn't, the rules-based text is used instead.
-- **It learns from you.** Quotes, corrections and rejected actions are recorded with who, when and why, and used in every report.
+- **It learns from your team.** Quotes, corrections and rejected actions are recorded with who, when and why, shared by everyone who signs in, and used in every report.
 - **No made-up figures.** Anything the data can't support (market-based Scope 2, Scope 3) is shown as a task, not a number.
 
 ## Stack
@@ -29,7 +29,7 @@ Next.js and TypeScript in front. A Python agent behind it, built with LangGraph 
 ingest → footprint → recommend → simulate → brief → disclose
 ```
 
-The AI steps use OpenAI and are optional; without a key the agent runs on rules and says so.
+The AI steps use OpenAI and are optional; without a key the agent runs on rules and says so. Reports and decisions are stored in Postgres (Neon) when a database is connected, and in the browser otherwise.
 
 ## Run it
 
@@ -39,7 +39,14 @@ npm install
 npm run dev      # web on :3000, agent on :8000
 ```
 
-Open `http://localhost:3000/Annwn`. To switch on the AI steps, add `OPENAI_API_KEY` to a `.env.local` file (see `.env.example`).
+Open `http://localhost:3000`. Optional settings go in a `.env.local` file (see `.env.example`):
+
+| Variable | What it does |
+|---|---|
+| `OPENAI_API_KEY` | Switches on the AI steps |
+| `OPENAI_MODEL` | The model to use (default `gpt-4.1-mini`) |
+| `DATABASE_URL` | Postgres connection string; turns on shared team storage |
+| `DEMO_PASSWORD` | Puts the app behind a sign-in page; everyone with the password shares one workspace |
 
 ## Tests
 

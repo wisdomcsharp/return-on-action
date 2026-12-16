@@ -80,7 +80,7 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 9; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 10; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
@@ -128,22 +128,66 @@ export default function App() {
   const [route, setRoute] = useState<Route>({ page: "list" });
   const [error, setError] = useState("");
   const [meta, setMeta] = useState<Meta | null>(null);
+  const [shared, setShared] = useState(false);
+
+  // Team storage (Postgres) when the server has it; this browser's storage otherwise, and always as a cache.
+  const remote = useRef(false);
+  const synced = useRef<Record<string, string>>({});
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sync = useCallback((next: Report[]) => {
+    if (!remote.current) return;
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(async () => {
+      try {
+        const ids = new Set(next.map((r) => r.id));
+        for (const r of next) {
+          const json = JSON.stringify(r);
+          if (synced.current[r.id] === json) continue;
+          const res = await fetch(`/api/store/reports/${encodeURIComponent(r.id)}`, { method: "PUT", headers: { "content-type": "application/json" }, body: json });
+          if (res.ok) synced.current[r.id] = json;
+        }
+        for (const id of Object.keys(synced.current)) {
+          if (ids.has(id)) continue;
+          const res = await fetch(`/api/store/reports/${encodeURIComponent(id)}`, { method: "DELETE" });
+          if (res.ok) delete synced.current[id];
+        }
+      } catch { /* offline: this browser still has everything, and the next change retries */ }
+    }, 700);
+  }, []);
 
   const save = useCallback((next: Report[]) => {
     setReports(next);
     try { localStorage.setItem(REPORTS_KEY, JSON.stringify(next)); } catch { setError("Your browser storage is full; delete an old report."); }
-  }, []);
+    sync(next);
+  }, [sync]);
 
   useEffect(() => {
     fetch("/api/assumptions").then((r) => r.json()).then(setMeta).catch(() => { /* panel falls back to no sources */ });
     const onHash = () => setRoute(parseRoute());
     onHash(); window.addEventListener("hashchange", onHash);
+    (async () => {
     let mem: Feedback[] = [];
     try { mem = JSON.parse(localStorage.getItem(MEMORY_KEY) || "[]"); } catch { /* start empty */ }
-    setMemory(mem);
     let saved: Report[] = [];
     try { saved = JSON.parse(localStorage.getItem(REPORTS_KEY) || "[]"); } catch { /* start empty */ }
-    if (saved.length && saved.every((r) => r.v === VERSION)) setReports(saved);
+    try {
+      const st = await fetch("/api/store").then((r) => r.json());
+      if (st.enabled) {
+        remote.current = true; setShared(true);
+        synced.current = Object.fromEntries((st.reports as Report[]).map((r) => [r.id, JSON.stringify(r)]));
+        // The team's copy wins. A first visit to an empty team database brings this browser's reports and decisions along.
+        if (st.reports.length) saved = st.reports;
+        if (st.memory) mem = st.memory;
+        else if (mem.length) fetch("/api/store/memory", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(mem) });
+        localStorage.setItem(MEMORY_KEY, JSON.stringify(mem));
+        if (!st.reports.length && saved.length) sync(saved);
+      }
+    } catch { /* no team storage: this browser only */ }
+    setMemory(mem);
+    if (saved.length && saved.every((r) => r.v === VERSION)) {
+      setReports(saved);
+      try { localStorage.setItem(REPORTS_KEY, JSON.stringify(saved)); } catch { /* full: still in memory */ }
+    }
     else if (saved.length) {
       // Older reports: re-run the agent on their own files with today's defaults and wording; names and dates stay.
       Promise.all(saved.map(async (r) => {
@@ -159,13 +203,18 @@ export default function App() {
         save([{ v: VERSION, id: "sample", name: "Sample company · 3 UK sites", created: new Date().toISOString(), files, result, assume: result.assumptions, pins: { include: [], exclude: [] } }]);
       }).catch((e) => setError(`Couldn’t reach the agent: ${e.message || e}. Is it running? (npm run dev)`));
     }
+    })();
     return () => window.removeEventListener("hashchange", onHash);
-  }, [save]);
+  }, [save, sync]);
 
-  const remember = (next: Feedback[]) => { localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); setMemory(next); };
+  const remember = (next: Feedback[]) => {
+    localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); setMemory(next);
+    if (remote.current) fetch("/api/store/memory", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) }).catch(() => { /* retried on the next decision */ });
+  };
   const update = (r: Report) => setReports((prev) => {
     const next = (prev || []).map((x) => (x.id === r.id ? r : x));
     try { localStorage.setItem(REPORTS_KEY, JSON.stringify(next)); } catch { /* storage full: keep in memory */ }
+    sync(next);
     return next;
   });
 
@@ -193,7 +242,7 @@ export default function App() {
       {route.page === "new" && <Create onCreate={create} onCancel={() => go("#/")} />}
       {route.page === "report" && current && <ReportView key={current.id} report={current} meta={meta} memory={memory} remember={remember} onChange={update} />}
       {route.page === "report" && reports && !current && <div className="wrap"><div className="alert">That report isn’t on this device. <button className="link" onClick={() => go("#/")}>See all reports</button></div></div>}
-      {route.page === "list" && (reports ? <List reports={reports} decisions={memory.length} onDelete={(id) => save(reports.filter((r) => r.id !== id))} /> : !error && <Loading />)}
+      {route.page === "list" && (reports ? <List reports={reports} decisions={memory.length} shared={shared} onDelete={(id) => save(reports.filter((r) => r.id !== id))} /> : !error && <Loading />)}
     </>
   );
 }
@@ -204,13 +253,14 @@ function Loading({ text = "Preparing your first report…" }: { text?: string })
 
 /* ───────────────────────── Reports list ───────────────────────── */
 
-function List({ reports, decisions, onDelete }: { reports: Report[]; decisions: number; onDelete: (id: string) => void }) {
+function List({ reports, decisions, shared, onDelete }: { reports: Report[]; decisions: number; shared: boolean; onDelete: (id: string) => void }) {
   return (
     <div className="wrap">
       <div className="page-head">
         <span className="pill-tag">● Energy & carbon business cases</span>
         <h1>Your reports</h1>
         <p className="lede">Each one turns a pile of bills and notes into a costed plan and a board-ready case. Click a report to open it.</p>
+        <p className={`saveline ${shared ? "on" : ""}`}><i />{shared ? "Shared with your team: everyone who signs in sees the same reports and decisions." : "Saved in this browser."}</p>
         {decisions > 0 && <p className="memline"><i />Every report uses the {decisions} decision{decisions === 1 ? "" : "s"} your team has recorded: quotes, corrected figures and actions ruled out.</p>}
       </div>
       <div className="reports">

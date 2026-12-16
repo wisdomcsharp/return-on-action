@@ -25,6 +25,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse 
 from agent import llm  # noqa: E402
 from agent.finance import simulate  # noqa: E402
 from agent.graph import MissingInput, complete_assumptions, make_brief, run  # noqa: E402
+import store  # noqa: E402
 
 SAMPLE = pathlib.Path(__file__).resolve().parent.parent / "data" / "sample"
 app = FastAPI(title="Return on Action")
@@ -60,16 +61,58 @@ async def login(request: Request):
     given = (form.get("password") or [""])[0]
     password = os.environ.get("DEMO_PASSWORD", "")
     if password and hmac.compare_digest(given, password):
-        res = RedirectResponse("/Annwn", status_code=303)
+        res = RedirectResponse("/", status_code=303)
         res.set_cookie(COOKIE, _token(password), max_age=60 * 60 * 24 * 30, httponly=True,
                        secure=request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https", samesite="lax")
         return res
-    return RedirectResponse("/Annwn?wrong=1", status_code=303)
+    return RedirectResponse("/?wrong=1", status_code=303)
 
 
 @app.get("/robots.txt", response_class=PlainTextResponse)
 def robots():
     return "User-agent: *\nDisallow: /\n\n# This site does not permit crawling, indexing or use for AI training.\n"
+
+
+# Team storage: reports and the decision log, shared by everyone with the same password.
+def _team(request: Request) -> str:
+    return store.team_for(request.cookies.get(COOKIE, "") if os.environ.get("DEMO_PASSWORD") else "")
+
+
+@app.get("/api/store")
+def store_load(request: Request):
+    if not store.enabled():
+        return {"enabled": False}
+    try:
+        return {"enabled": True, **store.load(_team(request))}
+    except Exception as e:  # database unreachable: the browser keeps working on its own copy
+        print(f"[store] load failed: {e}")
+        return {"enabled": False, "error": "Team storage is unavailable; saving in this browser for now."}
+
+
+@app.put("/api/store/reports/{id}")
+def store_report(id: str, request: Request, report: dict = Body(...)):
+    if not store.enabled():
+        raise HTTPException(404, "Team storage is off")
+    if str(report.get("id")) != id:
+        raise HTTPException(400, "Report id does not match")
+    store.save_report(_team(request), report)
+    return {"ok": True}
+
+
+@app.delete("/api/store/reports/{id}")
+def store_delete(id: str, request: Request):
+    if not store.enabled():
+        raise HTTPException(404, "Team storage is off")
+    store.delete_report(_team(request), id)
+    return {"ok": True}
+
+
+@app.put("/api/store/memory")
+def store_memory(request: Request, memory: list = Body(...)):
+    if not store.enabled():
+        raise HTTPException(404, "Team storage is off")
+    store.save_memory(_team(request), memory)
+    return {"ok": True}
 
 
 @app.get("/api/health")
