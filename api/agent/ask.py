@@ -33,7 +33,9 @@ def context(res: Dict[str, Any], files: List[str]) -> Dict[str, Any]:
                    "notes": s.get("notes"),
                    "tCO2e": {f: _r((base.get("sites", {}).get(s["name"], {}).get(f) or {}).get("t"), 1) for f in ("electricity", "gas")}}
                   for s in res.get("sites") or []],
-        "total_tCO2e": {"ref": "ev:t:total", "value": _r(base.get("total_t"), 1)},
+        "total_tCO2e": {"ref": "ev:t:total", "value": _r(base.get("total_t"), 1), "includes": "Scope 1 and 2"},
+        "beyond_electricity_and_gas": [{"ref": c.get("ev") and f"ev:{c['ev']}", "category": k, "scope": c.get("scope"), "tCO2e": _r(c.get("t"), 2),
+                                        "sites": c.get("sites"), "files": c.get("files")} for k, c in ((base.get("other") or {}).get("cats") or {}).items()],
         "plan": {"capex_gbp": p.get("capex"), "saving_gbp_a_year": p.get("annual_saving"), "real_cut_t": _r(p.get("tonnes"), 1),
                  "share_of_footprint": _r(p.get("share_of_baseline"), 3), "net_value_gbp": p.get("npv"), "on_paper_cut_t": _r(p.get("market_tonnes"), 1)},
         "actions": [{"ref": f"action:{a['id']}", "name": a["name"], "site": a["site"], "in_plan": a.get("selected"), "capex_gbp": a.get("capex"),

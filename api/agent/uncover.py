@@ -196,7 +196,7 @@ def _note_cards_ai(notes: Dict[str, str], sites: List[Dict], plan: List[str]) ->
     return cards
 
 
-def uncover(files: Dict[str, str], sites: List[Dict], actions: List[Dict], feedback: List[Dict]):
+def uncover(files: Dict[str, str], sites: List[Dict], actions: List[Dict], feedback: List[Dict], acts: Optional[List[Dict]] = None):
     site_files, bill_files, notes, unknown_names = classify(files)
     unknown = {n: files[n] for n in unknown_names}
     names, areas = [s["name"] for s in sites], {s["name"]: s.get("area") or 0 for s in sites}
@@ -209,6 +209,28 @@ def uncover(files: Dict[str, str], sites: List[Dict], actions: List[Dict], feedb
             mode = "ai"
         else:
             cards += _note_cards_rules(notes, sites)
+    # Rows that were counted (activity.py) turn their card from a lead into a figure: what was counted, and where.
+    for c in cards:
+        if c["origin"] != "data":
+            continue
+        mine = [a for a in acts or [] if a["source"]["file"] == c["source"]["file"] and a["cat"] in (c["category"], "Fleet", "Other fuels")
+                and (a["cat"] == c["category"] or c["category"] in ("Fleet", "Other fuels"))]
+        if mine:
+            t = sum(a["kg"] for a in mine) / 1000
+            scope = mine[0]["scope"]
+            c["counted_t"] = round(t, 2)
+            c["counted_ev"] = [a["ev"] for a in mine if a.get("ev")]
+            c["title"] = f"{c['category']}: {t:,.1f} tCO2e counted in Scope {scope}, from {c['source']['file']}"
+            c["detail"] = c["detail"].replace("It is kept here, not in the energy figures.", "").replace("It is kept here so it can be added to reporting.", "").strip() \
+                + f" {len(mine)} row{'s' if len(mine) != 1 else ''} counted with DESNZ 2025 factors" + (f"; it is in the Scope {scope} total." if scope == 1 else "; reported as Scope 3, beside the Scope 1 and 2 total.")
+            c["next_step"] = "Check the records cover the whole year and every site, then send any that are missing."
+    # A mention in an email ("the vans at Leeds…") is answered once records for that category are counted.
+    for c in cards:
+        if c["origin"] == "note":
+            files_ = sorted({a["source"]["file"] for a in acts or [] if a["cat"] == c["category"]})
+            if files_:
+                c["counted_by"] = files_
+                c["detail"] += f" Records for this are counted from {', '.join(files_)}."
     status = {f["card"]: f for f in feedback if f.get("type") == "triage"}
     for c in cards:
         if c["id"] in status:

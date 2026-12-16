@@ -13,13 +13,13 @@ It answers three questions: **what should we do next, what is the impact, and wh
 3. **Recommends actions.** LED, heat pumps, solar, heating controls and more, based on each site's facts.
 4. **Prices the plan.** Payback, net value and the best set of actions within a budget. Change any assumption and it re-plans instantly.
 5. **Writes the reports.** A one-page board case, and a disclosure draft with a checklist of what to confirm before publishing.
-6. **Finds what's beyond energy.** Water bills, fleet fuel, heating oil, refrigerant top-ups, waste records, supplier and travel notes aren't dropped or guessed at. Each becomes an item to triage, with its source, an owner and a drafted message. It connects data too: water bills joined to floor areas show which site may have a leak. Scope 1 items not yet counted are flagged in the disclosure.
-7. **Maps to the frameworks.** The disclosure draft shows what the report already answers for SECR, UK SRS, CSRD (ESRS E1), CDP and TCFD, requirement by requirement, with links to the evidence. Gaps get a fix in the app or a drafted request to whoever holds the answer. It's a map of the climate requirements, not a compliance check, and it never claims governance, risk or scenario work from bills.
+6. **Counts what's beyond energy.** Fuel-card exports, heating oil and LPG, refrigerant top-ups, water bills, waste registers and travel exports are counted row by row with the UK government's 2025 conversion factors (full set). Each factor names the sheet and row it came from. Other fuels, vehicles and refrigerants go into Scope 1 and the total, and vehicle fuel into the SECR energy figure. Water, waste and travel are reported as Scope 3, beside the total. What can't be counted (an email mentioning the vans, a supplier asking about plastics) becomes an item to triage, with its source, an owner and a drafted message, and the disclosure flags it until the records arrive. It connects data too: water bills joined to floor areas show which site may have a leak.
+7. **Maps to the frameworks.** The disclosure draft shows what the report already answers for SECR, UK SRS, CSRD (ESRS E1), CDP and TCFD, requirement by requirement, with links to the evidence. Gaps get a fix in the app or a drafted request to whoever holds the answer. It also reads the company's own board minutes, risk registers and policies, quoting the passage behind each match. Anyone can type an answer for a gap; it's recorded with their name and the date and shown as stated by the team, not evidenced. It's a map of the climate requirements, not a compliance check, and it never claims governance, risk or scenario work from bills.
 8. **Answers questions.** Ask anything about a report. Answers come only from its data: every sentence cites its evidence, a sentence using a figure that isn't in the report is removed, and what the data can't answer is said.
 
 Click any number to see how it was calculated and the file and row it came from.
 
-Try it with **a sample company**: each click makes up a new one (2 to 5 UK sites, a year of messy bills and an email), so no two demo reports are the same. It reads CSV, Excel, PDF bills, and photos or scans of bills (these need the AI). It works with whatever you have. Bills without a sites list, a sites list without bills (energy is then estimated from CIBSE TM46 benchmarks for each site's size), or both. Anything estimated is flagged, and you can add or remove files later and rebuild the report.
+Try it with **a sample company**: each click makes up a new one (2 to 5 UK sites, a year of messy bills, an email, and often fuel cards, an F-gas log, a waste register or travel), so no two demo reports are the same. It reads CSV, Excel, PDF bills, and photos or scans of bills (these need the AI). It works with whatever you have. Bills without a sites list, a sites list without bills (energy is then estimated from CIBSE TM46 benchmarks for each site's size), or both. Anything estimated is flagged, and you can add or remove files later and rebuild the report.
 
 ## Built to be trusted
 
@@ -61,7 +61,7 @@ Open `http://localhost:3000`. Optional settings go in a `.env.local` file (see `
 npm run eval
 ```
 
-89 checks covering data cleaning, the footprint, plan quality, the disclosure, items beyond energy, the framework map, answers to questions, and that every number in the reports comes from the data.
+103 checks covering data cleaning, the footprint, plan quality, the disclosure, items beyond energy and their factors, documents and typed answers, the framework map, answers to questions, and that every number in the reports comes from the data.
 
 ---
 

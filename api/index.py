@@ -175,6 +175,15 @@ def ask_endpoint(body: dict = Body(...)):
         raise HTTPException(status_code=422, detail=f"Couldn't answer that just now ({type(e).__name__}). Try rephrasing it.")
 
 
+@app.post("/api/frameworks")
+def frameworks_endpoint(body: dict = Body(...)):
+    """Re-check the framework map after a typed answer, without re-running the whole agent or the AI."""
+    from agent.frameworks import assess
+    res = body.get("result") or {}
+    state = {**res, "files": body.get("files") or {}, "feedback": body.get("feedback") or []}
+    return assess(state, matches=(res.get("frameworks") or {}).get("matches") or [])
+
+
 @app.post("/api/simulate")
 def resimulate(body: dict = Body(...)):
     """Fast path for the sliders: re-price the same actions under new assumptions (no AI call)."""

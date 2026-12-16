@@ -128,13 +128,37 @@ def generate(seed: int) -> Dict:
             rows.append([s["name"], f"{SHORT[m-1]}-{year % 100}", "Heating oil", str(litres), "litres", f"{litres * rng.uniform(0.6, 0.75):.2f}", "Delivery"])
     rng.shuffle(rows)
     towns = [s["town"] for s in sites]
-    extras = rng.sample([
-        f"The air-con at {rng.choice(towns)} needed re-gassing again this summer, second time this year.",
-        f"The vans at {rng.choice(towns)} are due for renewal next spring - the fleet manager wants to know if EVs are worth it.",
-        f"Our waste contractor at {rng.choice(towns)} has offered to report tonnage by stream if we ask.",
-        "The packaging supplier has asked whether we have a plastics policy, for their next tender.",
-        "Travel spend went up this year, mostly flights to see the Dublin client.",
-    ], 2)
+    by_town = {s["town"]: s for s in sites}
+    picks = rng.sample(["aircon", "vans", "waste", "supplier", "travel"], 2)
+    where = {k: rng.choice(towns) for k in ("aircon", "vans", "waste")}
+    lines = {
+        "aircon": f"The air-con at {where['aircon']} needed re-gassing again this summer, second time this year.",
+        "vans": f"The vans at {where['vans']} are due for renewal next spring - the fleet manager wants to know if EVs are worth it.",
+        "waste": f"Our waste contractor at {where['waste']} has sent this year's tonnage by stream.",
+        "supplier": "The packaging supplier has asked whether we have a plastics policy, for their next tender.",
+        "travel": "Travel went up this year, mostly flights to see the Dublin client.",
+    }
+    extras = [lines[k] for k in picks]
+    # The records behind those lines, most of the time: they're counted with DESNZ factors, not just listed.
+    records: Dict[str, str] = {}
+    if "vans" in picks and rng.random() < 0.8:
+        vsite = by_town[where["vans"]]["name"]
+        fills = [f"{year}-{m:02d}-{rng.randint(3, 26):02d},{vsite} van {v},Diesel,{rng.uniform(70, 130):.1f}" for m in range(1, 13) for v in (1, 2)]
+        records["fuel_cards.csv"] = "Date,Vehicle,Fuel,Litres\n" + "\n".join(fills) + "\n"
+    if "aircon" in picks and rng.random() < 0.8:
+        asite = by_town[where["aircon"]]["name"]
+        gas = rng.choice(["R410A", "R32", "R407C"])
+        records["fgas_log.csv"] = (f"Date,Site,Equipment,Refrigerant,kg topped up\n{year}-06-{rng.randint(2, 28):02d},{asite},Split AC,{gas},{rng.uniform(1, 4):.1f}\n"
+                                   f"{year}-08-{rng.randint(2, 28):02d},{asite},Split AC,{gas},{rng.uniform(1, 3):.1f}\n")
+    if "waste" in picks and rng.random() < 0.8:
+        wsite = by_town[where["waste"]]["name"]
+        records["waste_register.csv"] = ("Month,Location,Stream,Route,Weight (kg)\n" + "\n".join(
+            f"{year}-{m:02d},{wsite},{st},{route},{rng.randint(lo, hi)}" for m in range(1, 13)
+            for st, route, lo, hi in (("General waste", "Landfill", 600, 1400), ("Mixed recycling", "Recycled", 300, 900))) + "\n")
+    if "travel" in picks and rng.random() < 0.8:
+        records["travel.csv"] = "Date,Mode,From,To,Distance (km),Class\n" + "\n".join(
+            f"{year}-{m:02d}-1{m % 9},Flight,London,Dublin,{464},Economy short-haul" for m in rng.sample(range(1, 13), 6)) + \
+            f"\n{year}-03-04,Train,London,{towns[0] if towns[0] != 'London' else 'Leeds'},{rng.randint(180, 320)},Standard\n"
 
     files = {
         "sites.csv": _csv(["Site", "Type", "Floor area (m2)", "Heating", "Lighting", "Tenure", "Usable roof (m2)", "Notes"],
@@ -156,4 +180,5 @@ def generate(seed: int) -> Dict:
             f"Also, at {es['town']} {extra}\n\n" + "\n".join(extras) + "\n\nThanks,\nFacilities\n")
     else:
         files["facilities_email.txt"] = "From: Facilities Manager\nTo: Sustainability Lead\nSubject: Odds and ends\n\nHi,\n\n" + "\n".join(extras) + "\n\nThanks,\nFacilities\n"
+    files.update(records)
     return {"name": f"Sample company #{seed % 10000:04d} · {len(sites)} UK sites", "files": files}

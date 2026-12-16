@@ -214,15 +214,39 @@ check("the leaking site is spotted by joining water bills to floor areas", any("
 check("email mentions of refrigerant and fleet become items", {"Refrigerants", "Fleet"} <= cats, str(cats))
 check("every item has a source, an owner and a next step", fd and all(c["source"].get("file") and c["owner"] and c["next_step"] for c in fd))
 check("water isn't counted in the energy figures", abs(rf["baseline"]["total_t"] - run({k: v for k, v in sample_files().items() if k != "energy_bills.csv"} | {"energy_bills.csv": "\n".join(l for l in sample_files()["energy_bills.csv"].splitlines() if ",Water," not in l)}, [])["baseline"]["total_t"]) < 1e-6)
-s1 = next(x for x in rf["disclosure"]["sections"] if x["id"] == "scope1")
-check("Scope 1 items not yet counted are flagged in the disclosure", any("Not counted yet" in g["text"] for g in s1.get("gaps") or []))
+bare = run({k: v for k, v in sample_files().items() if k not in ("fuel_cards.csv", "fgas_log.csv")}, [])
+s1 = next(x for x in bare["disclosure"]["sections"] if x["id"] == "scope1")
+check("Scope 1 mentioned in an email but with no records is flagged in the disclosure", any("Not counted yet" in g["text"] for g in s1.get("gaps") or []))
+s1b = next(x for x in rf["disclosure"]["sections"] if x["id"] == "scope1")
+check("once the records are uploaded, the flag goes", not any("Not counted yet" in g["text"] for g in s1b.get("gaps") or []))
 mixed = run({**sample_files(), "fuel.csv": "Site,Period,Fuel,Usage,Unit,Cost (£)\nLeeds Warehouse,Jan-25,Gas oil,3000,litres,2100\nLeeds Warehouse,Feb-25,LPG,900,litres,610",
              "waste.csv": "Date,Location,Stream,Tonnes\n2025-01-31,Leeds,General waste,1.2"}, [])
-check("gas oil and LPG are never counted as mains gas", abs(mixed["baseline"]["total_t"] - rf["baseline"]["total_t"]) < 1e-6)
+gas_t = lambda res: sum(v["gas"]["t"] for v in res["baseline"]["sites"].values())
+oc = mixed["baseline"]["other"]["cats"]
+check("gas oil and LPG are never counted as mains gas, but as other fuels", abs(gas_t(mixed) - gas_t(rf)) < 1e-6 and "Other fuels" in oc,
+      str({k: round(v["t"], 2) for k, v in oc.items()}))
+exp_of = 3000 * 2.75541 / 1000 + 900 * 1.55713 / 1000
+check("…using the DESNZ 2025 factors (gas oil 2.75541, LPG 1.55713 kg per litre)", abs(oc["Other fuels"]["t"] - exp_of) < 0.01, f'{oc["Other fuels"]["t"]:.3f} vs {exp_of:.3f}')
 check("an unrecognised waste table still becomes an item", any(c["category"] == "Waste" and c["source"]["file"] == "waste.csv" for c in mixed["found"]))
 cid = fd[0]["id"]
 tri = run(sample_files(), [{"type": "triage", "card": cid, "status": "dismiss", "by": "Sam"}])
 check("a triage decision is kept, with who made it", next(c for c in tri["found"] if c["id"] == cid)["status"] == "dismiss")
+
+print("Counting everything beyond electricity and gas")
+cats = rf["baseline"]["other"]["cats"]
+litres = sum(float(l.split(",")[3]) for l in sample_files()["fuel_cards.csv"].strip().splitlines()[1:])
+check("fuel-card diesel is counted in Scope 1 (litres × 2.57082)", abs(cats["Fleet"]["t"] - litres * 2.57082 / 1000) < 0.01, f'{cats["Fleet"]["t"]:.3f}')
+check("refrigerant top-ups are counted (4.2 kg R410A × 1,924)", abs(cats["Refrigerants"]["t"] - 4.2 * 1924 / 1000) < 0.01, f'{cats["Refrigerants"]["t"]:.3f}')
+check("Scope 1 total includes them", abs(rf["evidence"]["t:scope1"]["value"] - round(gas_t(rf) + cats["Fleet"]["t"] + cats["Refrigerants"]["t"], 1)) <= 0.1)
+check("water is Scope 3, reported beside the total, not in it", cats["Water"]["scope"] == 3 and abs(rf["baseline"]["total_t"] - bare["baseline"]["total_t"] - cats["Fleet"]["t"] - cats["Refrigerants"]["t"]) < 0.01)
+check("vehicle fuel is added to energy use for SECR", rf["evidence"]["kwh:other"]["value"] > 0 and rf["evidence"]["kwh:total"]["value"] > bare["evidence"]["kwh:total"]["value"])
+o0 = next(e for k, e in rf["evidence"].items() if k.startswith("o:"))
+check("every counted row shows its file and row, and the DESNZ sheet and row of its factor", o0["sources"][0].get("row") and "full set" in o0["sources"][1]["file"] and "row" in o0["sources"][1]["file"])
+from agent.activity import activities  # noqa: E402
+tv = {a["key"]: a for a in activities({"travel.csv": "Traveller,Mode,Distance,Class\nA,Flight to New York,5540 km,Economy long-haul\nB,Hotel in Leeds,2 nights,\nC,Own car mileage claim,80 miles,\nD,Train,300 km,",
+                                       "waste.csv": "Month,Stream,Route,Weight (kg)\n2025-01,General waste,Landfill,1200\n2025-01,Mixed recycling,Recycled,800"}, [])}
+check("travel exports: flights, hotels, mileage and rail each get their own factor", {"flight_long", "hotel_uk", "grey_car", "rail"} <= set(tv) and tv["grey_car"]["unit"] == "miles", str(set(tv)))
+check("waste registers: landfill and recycling are told apart, kg turned into tonnes", abs(tv["waste_landfill"]["kg"] - 1.2 * 520.5327) < 0.01 and tv["waste_recycled"]["qty"] == 0.8)
 
 print("Ask: answers only from the report")
 from agent.ask import ask, context, refs_in, _clean  # noqa: E402
@@ -242,8 +266,18 @@ fwk = rf["frameworks"]
 req = {x["id"]: x for x in fwk["requirements"]}
 check("all five frameworks are mapped, each with an official source", {f["id"] for f in fwk["frameworks"]} == {"secr", "uksrs", "esrs", "cdp", "tcfd"} and all(f["url"].startswith("https://") for f in fwk["frameworks"]))
 check("measured items are covered, with evidence", req["method"]["status"] == "covered" and req["intensity"]["status"] == "covered" and bool(req["intensity"]["refs"]))
-check("unmeasured fleet and refrigerant keep Scope 1 'partly', pointing at Also found", req["scope1"]["status"] == "partial" and any(x.startswith("found:") for x in req["scope1"]["refs"]))
-check("governance and scenario analysis are never claimed from bills", req["governance"]["status"] == "missing" and req["scenario"]["status"] == "missing")
+breq = {x["id"]: x for x in bare["frameworks"]["requirements"]}
+check("fleet and refrigerant only mentioned in an email keep Scope 1 'partly'", breq["scope1"]["status"] == "partial" and any(x.startswith("found:") for x in breq["scope1"]["refs"]))
+check("with their records uploaded, Scope 1 is covered", req["scope1"]["status"] == "covered")
+check("governance comes from the board minutes, quoted, never from bills", req["governance"]["basis"] == "document" and "file:board_minutes.txt" in req["governance"]["refs"] and "“" in req["governance"]["detail"])
+nominutes = {x["id"]: x for x in run({k: v for k, v in sample_files().items() if k != "board_minutes.txt"}, [])["frameworks"]["requirements"]}
+check("without the minutes, governance and scenario analysis are missing", nominutes["governance"]["status"] == "missing" and nominutes["scenario"]["status"] == "missing")
+ans = run(sample_files(), [{"type": "answer", "req": "scenario", "text": "We ran a 1.5°C and a 3°C scenario in October.", "by": "Sam", "at": "2026-12-16T10:00:00Z"}])
+areq = {x["id"]: x for x in ans["frameworks"]["requirements"]}
+check("a typed answer covers a requirement, marked as stated, with who and when", areq["scenario"]["status"] == "covered" and areq["scenario"]["basis"] == "stated" and "Sam" in areq["scenario"]["detail"])
+from agent.frameworks import assess  # noqa: E402
+quick = assess({**rf, "files": sample_files(), "feedback": [{"type": "answer", "req": "carbon_price", "text": "£50/t in all capex cases", "by": "Jo"}]}, matches=rf["frameworks"]["matches"])
+check("answers update the map without re-running the agent", next(x for x in quick["requirements"] if x["id"] == "carbon_price")["basis"] == "stated")
 check("every gap has a drafted request to an owner, or a fix in the app", all((x["ask"] and x["ask"]["to"]) or x["fix"] for x in fwk["requirements"] if x["status"] != "covered"))
 check("SECR doesn't ask for Scope 3; UK SRS does", not req["scope3"]["asks"]["secr"] and req["scope3"]["asks"]["uksrs"])
 done = run(sample_files(), [{"type": "target", "base_year": 2025, "cut": 0.42, "by_year": 2030}, {"type": "scope3"}])

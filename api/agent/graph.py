@@ -1,6 +1,6 @@
 """The Return on Action agent, as a LangGraph pipeline:
 
-    ingest → footprint → recommend → simulate → brief
+    ingest → footprint → recommend → simulate → brief → disclose → uncover
 
 Each node writes what it did to `trace`, and every number it produces to `evidence`,
 so any figure in the UI can be traced back to a file, a row and a formula.
@@ -9,6 +9,8 @@ AI is used where judgement or messy text is involved; everything else is determi
 from __future__ import annotations
 
 import copy
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 from typing import Any, Dict, List, TypedDict
@@ -39,6 +41,8 @@ class State(TypedDict, total=False):
     disclosure: Dict[str, Any]
     found: List[Dict[str, Any]]
     frameworks: Dict[str, Any]
+    activities: List[Dict[str, Any]]
+    docs_key: str
 
 
 def _ev(state: State, id: str, label: str, value, unit: str, formula: str = "", inputs=None, sources=None, confidence=1.0):
@@ -292,13 +296,62 @@ def footprint(state: State) -> State:
             base[s["name"]][fuel] = {"monthly": [round(x) for x in monthly],
                                      "low": [r["month"] for _, r in recs if r["confidence"] < 0.8], "kwh": kwh, "t": t, "ev_kwh": kid, "ev_t": tid, "months": months, "confidence": conf}
             total += t
-    _ev(state, "t:total", "Total emissions (Scope 1 + 2)", round(total, 1), "tCO2e", "Sum of all sites and fuels",
-        inputs=[f"t:{s}:{f}" for s in base for f in FACTORS])
+    # Beyond electricity and gas: other fuels, vehicles, refrigerants (Scope 1) and water, waste, travel (Scope 3),
+    # each row with its DESNZ 2025 factor (sheet and row). Scope 1 joins the total; Scope 3 is reported beside it.
+    from .activity import activities
+    acts = activities(state["files"], [x["name"] for x in state["sites"]])
+    state["activities"] = acts
+    # A table that was skipped by the energy reader but counted here: say what it was counted as, not "skipped".
+    for f in {a["source"]["file"] for a in acts}:
+        mine = [a for a in acts if a["source"]["file"] == f]
+        what = ", ".join(sorted({a["cat"].lower() for a in mine}))
+        for i in state["issues"]:
+            if i.get("source", {}).get("file") == f and "not a sites list or a bill export" in i["text"]:
+                i.update(level="info", text=f"{f}: {len(mine)} row{'s' if len(mine) != 1 else ''} of {what}, counted with DESNZ 2025 factors (see Beyond electricity and gas)")
+            m = re.match(rf"{re.escape(f)}: rows for (.+?) left out of the energy figures", i["text"])
+            if i.get("source", {}).get("file") == f and m:
+                same = [a for a in mine if m.group(1).lower() in a["source"]["raw"].lower()]
+                if same:
+                    sc = same[0]["scope"]
+                    i.update(level="info", text=f"{f}: rows for {m.group(1)} kept out of the energy figures and counted as Scope {sc} instead"
+                                                + (" (not energy, so not in the SECR kWh)" if not any(a["kwh"] for a in same) else "")
+                                                + ", with DESNZ 2025 factors")
+    cats: Dict[str, Dict[str, Any]] = {}
+    for i, a in enumerate(acts):
+        a["ev"] = _ev(state, f"o:{i}", f"{a['site'] or a['source']['file']}: {a['label']}, {a['qty']:,g} {a['unit']}", round(a["kg"] / 1000, 3), "tCO2e",
+                      f"{a['qty']:,g} {a['unit']} × {a['factor']:g} kgCO2e per {a['unit'].rstrip('s') if a['unit'] != 'miles' else 'mile'} ÷ 1000",
+                      sources=[a["source"], {"file": a["factor_src"]}])
+        c = cats.setdefault(a["cat"], {"t": 0.0, "scope": a["scope"], "ids": [], "kwh": 0.0, "sites": [], "files": []})
+        c["t"] += a["kg"] / 1000
+        c["kwh"] += a["kwh"]
+        c["ids"].append(a["ev"])
+        for k, v in (("sites", a["site"]), ("files", a["source"]["file"])):
+            if v and v not in c[k]:
+                c[k].append(v)
+    for cat, c in cats.items():
+        c["ev"] = _ev(state, f"t:other:{cat}", f"{cat} (Scope {c['scope']})", round(c["t"], 1), "tCO2e", f"Sum of {len(c['ids'])} rows", inputs=c["ids"])
+    s1o = sum(c["t"] for c in cats.values() if c["scope"] == 1)
+    s3 = sum(c["t"] for c in cats.values() if c["scope"] == 3)
+    okwh = sum(c["kwh"] for c in cats.values())
+    if s1o:
+        _ev(state, "t:scope1:other", "Scope 1 beyond gas: other fuels, vehicles, refrigerants", round(s1o, 1), "tCO2e", "Sum of the categories",
+            inputs=[c["ev"] for c in cats.values() if c["scope"] == 1])
+    if s3:
+        _ev(state, "t:scope3", "Scope 3 calculated from your files", round(s3, 1), "tCO2e", "Sum of the categories",
+            inputs=[c["ev"] for c in cats.values() if c["scope"] == 3])
+    if okwh:
+        _ev(state, "kwh:other", "Energy from other fuels and vehicle fuel", round(okwh), "kWh", "Litres × DESNZ kgCO2e per litre ÷ kgCO2e per kWh (gross CV), per row",
+            inputs=[a["ev"] for a in acts if a["kwh"]])
+    total += s1o
+    _ev(state, "t:total", "Total emissions (Scope 1 + 2)", round(total, 1), "tCO2e", "Sum of all sites and fuels" + (", plus other Scope 1 sources" if s1o else ""),
+        inputs=[f"t:{s}:{f}" for s in base for f in FACTORS] + (["t:scope1:other"] if s1o else []))
     prices = unit_prices(state["records"])
     _ev(state, "price:electricity", "Electricity unit price (median of bills)", prices["electricity"], "£/kWh", "Median of cost ÷ kWh across bills")
     _ev(state, "price:gas", "Gas unit price (median of bills)", prices["gas"], "£/kWh", "Median of cost ÷ kWh across bills")
-    state["baseline"] = {"sites": base, "total_t": total, "prices": prices}
-    _trace(state, "footprint", f"Baseline: {total:,.0f} tCO2e a year across {len(base)} sites.", "rules")
+    state["baseline"] = {"sites": base, "total_t": total, "prices": prices,
+                         "other": {"cats": {k: {x: v for x, v in c.items() if x != "ids"} for k, c in cats.items()}, "scope1_t": s1o, "scope3_t": s3, "kwh": okwh}}
+    _trace(state, "footprint", f"Baseline: {total:,.0f} tCO2e a year across {len(base)} sites"
+           + (f", including {s1o:,.1f} t of other Scope 1" if s1o else "") + (f"; {s3:,.1f} t of Scope 3 from your files, reported separately" if s3 else "") + ".", "rules")
     return state
 
 
@@ -552,14 +605,18 @@ def disclose(state: State) -> State:
     base, sites = state["baseline"]["sites"], state["sites"]
     def total(fuel, key):
         return sum(base[s["name"]][fuel][key] for s in sites)
-    s1, s2 = total("gas", "t"), total("electricity", "t")
-    _ev(state, "t:scope1", "Scope 1 (gas burned on site)", round(s1, 1), "tCO2e", "Sum of each site's gas emissions",
-        inputs=[f"t:{x['name']}:gas" for x in sites])
+    other = state["baseline"].get("other") or {"cats": {}, "scope1_t": 0, "scope3_t": 0, "kwh": 0}
+    oc = other["cats"]
+    s1, s2 = total("gas", "t") + other["scope1_t"], total("electricity", "t")
+    _ev(state, "t:scope1", "Scope 1 (gas burned on site" + (", other fuels, vehicles, refrigerants)" if other["scope1_t"] else ")"), round(s1, 1), "tCO2e",
+        "Sum of each site's gas emissions" + (" plus other Scope 1 sources" if other["scope1_t"] else ""),
+        inputs=[f"t:{x['name']}:gas" for x in sites] + (["t:scope1:other"] if other["scope1_t"] else []))
     _ev(state, "t:scope2", "Scope 2, location-based (electricity)", round(s2, 1), "tCO2e", "Sum of each site's electricity emissions",
         inputs=[f"t:{x['name']}:electricity" for x in sites])
     kwh_e, kwh_g = total("electricity", "kwh"), total("gas", "kwh")
-    _ev(state, "kwh:total", "Total energy use", round(kwh_e + kwh_g), "kWh", "Electricity + gas, all sites",
-        inputs=[f"kwh:{x['name']}:{f}" for x in sites for f in FACTORS])
+    _ev(state, "kwh:total", "Total energy use", round(kwh_e + kwh_g + other["kwh"]), "kWh",
+        "Electricity + gas, all sites" + (" + other fuels and vehicle fuel" if other["kwh"] else ""),
+        inputs=[f"kwh:{x['name']}:{f}" for x in sites for f in FACTORS] + (["kwh:other"] if other["kwh"] else []))
     area = sum(x["area"] for x in sites)
     rows_int = []
     for x in sites:
@@ -642,10 +699,15 @@ def disclose(state: State) -> State:
                         "Sites without a full year of bills are scaled up to twelve months.")},
             {"id": "energy", "title": "Energy use", "rows": [
                 *[{"label": f"{x['name']}", "ev": [base[x['name']]['electricity']['ev_kwh'], base[x['name']]['gas']['ev_kwh']], "cols": ["Electricity kWh", "Gas kWh"]} for x in sites],
-                {"label": "Total energy, electricity + gas", "ev": ["kwh:total"], "total": True}]},
+                *([{"label": "Other fuels and vehicle fuel", "ev": ["kwh:other"]}] if other["kwh"] else []),
+                {"label": "Total energy" + (", all sources" if other["kwh"] else ", electricity + gas"), "ev": ["kwh:total"], "total": True}]},
             {"id": "scope1", "title": "Scope 1: direct emissions",
-             "text": "Natural gas burned in boilers and heaters, kWh × the DESNZ 2025 factor for natural gas (gross calorific value).",
-             "rows": [*[{"label": x["name"], "ev": [f"t:{x['name']}:gas"]} for x in sites], {"label": "Total Scope 1", "ev": ["t:scope1"], "total": True}]},
+             "text": "Natural gas burned in boilers and heaters, kWh × the DESNZ 2025 factor for natural gas (gross calorific value)."
+                     + (" Other fuels, company vehicles and refrigerant top-ups from your files, each row × its DESNZ 2025 factor (sheet and row shown on each figure)."
+                        if other["scope1_t"] else ""),
+             "rows": [*[{"label": x["name"], "ev": [f"t:{x['name']}:gas"]} for x in sites],
+                      *[{"label": k, "ev": [c["ev"]]} for k, c in oc.items() if c["scope"] == 1],
+                      {"label": "Total Scope 1", "ev": ["t:scope1"], "total": True}]},
             {"id": "scope2", "title": "Scope 2: purchased electricity, location-based",
              "text": "kWh × the DESNZ 2025 UK grid factor.",
              "rows": [*[{"label": x["name"], "ev": [f"t:{x['name']}:electricity"]} for x in sites],
@@ -655,8 +717,12 @@ def disclose(state: State) -> State:
              "rows": mkt_rows},
             {"id": "total", "title": "Total Scope 1 + 2", "rows": [{"label": "Total, location-based", "ev": ["t:total"]}]},
             {"id": "scope3", "title": "Scope 3",
-             "text": f"Not included in this report: {scope3['reason']}" if scope3 and scope3.get("reason") else
-                     "Not included in this report." if scope3 else "Not yet decided."},
+             "text": ((f"Calculated from your files with DESNZ 2025 factors: {', '.join(k.lower() for k, c in oc.items() if c['scope'] == 3)}. "
+                       "Other categories, such as purchased goods and services, are not calculated. ") if other["scope3_t"] else "")
+                     + (f"Not included otherwise: {scope3['reason']}" if scope3 and scope3.get("reason") else
+                        ("Not included otherwise." if other["scope3_t"] else "Not included in this report.") if scope3 else "Not yet decided which categories to include."),
+             **({"rows": [*[{"label": k, "ev": [c["ev"]]} for k, c in oc.items() if c["scope"] == 3],
+                          {"label": "Scope 3 calculated", "ev": ["t:scope3"], "total": True}]} if other["scope3_t"] else {})},
             *([{"id": "target", "title": "Target", "rows": target_rows,
                 "text": f"Reduce Scope 1 and 2 emissions by {float(target['cut']):.0%} by {target['by_year']}, from a {target['base_year']} base year."}] if target else []),
             {"id": "intensity", "title": "Intensity ratio", "text": "Emissions per square metre of floor area, so sites of different sizes can be compared year on year.", "rows": rows_int},
@@ -667,6 +733,8 @@ def disclose(state: State) -> State:
             {"id": "method", "title": "Method and sources",
              "text": "GHG Protocol Corporate Standard, operational control. Emission factors: "
                      f"{FACTORS['gas']['source']}; {FACTORS['electricity']['source']}. "
+                     + ("Other fuels, vehicles, refrigerants, water, waste and travel: DESNZ GHG conversion factors 2025, full set; flights include radiative forcing. " if oc else "")
+                     + 
                      "Calculations are repeatable: every figure links to the readings and factors behind it."},
         ],
         "needs": needs,
@@ -682,15 +750,16 @@ def disclose(state: State) -> State:
 def uncover_node(state: State) -> State:
     """Also found: data and notes beyond electricity and gas, as items to triage (see uncover.py)."""
     from .uncover import uncover
-    cards, mode = uncover(state["files"], state["sites"], state["actions"], state.get("feedback") or [])
-    # Scope 1 fuel the footprint doesn't count yet makes the disclosure incomplete: say so where it matters.
-    s1 = [c for c in cards if c["scope"] == "Scope 1" and c["status"] != "dismiss"]
+    cards, mode = uncover(state["files"], state["sites"], state["actions"], state.get("feedback") or [], state.get("activities") or [])
+    # Scope 1 sources found but not counted (no quantity) leave the disclosure incomplete: say so where it matters.
+    s1 = [c for c in cards if c["scope"] == "Scope 1" and c["status"] != "dismiss" and not c.get("counted_t") and not c.get("counted_by")]
     for sec in (state.get("disclosure") or {}).get("sections", []):
         if sec["id"] == "scope1" and s1:
             sec["gaps"] = (sec.get("gaps") or []) + [{"text": f"Not counted yet: {c['title']} (from {c['source']['file']}; see Also found)", "source": c["source"]} for c in s1]
     state["found"] = cards
     from .frameworks import assess  # which framework requirements this report answers, now that everything is known
-    state["frameworks"] = assess(state)
+    pending = _DOCS.pop(state.get("docs_key") or "", None)
+    state["frameworks"] = assess(state, matches=pending.result() if pending else None)
     n = len(cards)
     _trace(state, "uncover", f"{n} item{'s' if n != 1 else ''} beyond electricity and gas, each with its source and an owner" if n
            else "Nothing beyond electricity and gas in these files", mode)
@@ -716,8 +785,20 @@ def build():
 GRAPH = build()
 
 
+# Reading board papers and policies doesn't depend on the numbers, so it runs alongside the rest of the agent.
+_POOL = ThreadPoolExecutor(max_workers=4)
+_DOCS: Dict[str, Any] = {}
+
+
 def run(files: Dict[str, str], feedback=None, assumptions=None) -> Dict:
-    state = GRAPH.invoke({"files": files, "feedback": feedback or [], "assumptions": assumptions or {},
-                          "evidence": {}, "trace": [], "learned": []})
+    from .clean import classify
+    from .frameworks import doc_matches
+    key = uuid.uuid4().hex
+    _DOCS[key] = _POOL.submit(doc_matches, classify(files)[2])
+    try:
+        state = GRAPH.invoke({"files": files, "feedback": feedback or [], "assumptions": assumptions or {},
+                              "evidence": {}, "trace": [], "learned": [], "docs_key": key})
+    finally:
+        _DOCS.pop(key, None)
     return {k: state[k] for k in ("sites", "issues", "baseline", "actions", "scenario", "brief", "evidence", "library",
                                   "trace", "learned", "assumptions", "disclosure", "found", "frameworks")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}

@@ -638,3 +638,14 @@ h1, h2, h3, .h, .page-head h1, .report h2, .progress h2 { letter-spacing: -.01em
 .fw-act { white-space: nowrap; text-align: right; } .fw-act .btn { margin-left: 6px; }
 .also { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line); }
 .card.fw { margin-bottom: 14px; }
+.other-src { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
+.other-src h4 { margin: 0 0 6px; font-size: 13.5px; } .other-src h4 small { color: var(--muted); font-weight: 400; }
+.os-row { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; padding: 3px 0; }
+.os-row small { color: var(--muted); }
+.total .s3 { color: var(--muted); font-weight: 400; }
+.tag.basis { margin: 0 4px; background: #e8eef6; color: #0b4f8f; } .tag.basis.stated { background: #fdf1dc; color: #a26200; }
+.answer-box { display: grid; gap: 8px; background: var(--paper); border: 1px solid var(--line); padding: 12px; border-radius: 2px; }
+.answer-box label { display: grid; gap: 6px; font-size: 13.5px; } .answer-box small { color: var(--muted); font-weight: 400; }
+.answer-box textarea { font: inherit; border: 1px solid var(--line); border-radius: 2px; padding: 8px; resize: vertical; }
+.answer-box .row { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.answer-box .who { border: 1px solid var(--line); border-radius: 2px; padding: 6px 8px; font: inherit; font-size: 13px; margin-right: auto; }

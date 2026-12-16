@@ -24,9 +24,11 @@ type Feedback =
   | ({ type: "market"; site: string; kg_per_kwh: number; label: string } & Stamp)
   | ({ type: "scope3" } & Stamp)
   | ({ type: "target"; base_year: number; cut: number; by_year: number } & Stamp)
-  | ({ type: "triage"; card: string; status: "track" | "dismiss"; label: string } & Stamp);
+  | ({ type: "triage"; card: string; status: "track" | "dismiss"; label: string } & Stamp)
+  | ({ type: "answer"; req: string; text: string; label: string } & Stamp);
 // Something found beyond electricity and gas: kept with its source and an owner, for someone to triage.
 type Found = {
+  counted_t?: number; counted_ev?: string[]; counted_by?: string[];
   id: string; category: string; scope: string; title: string; detail: string; why: string; sites: string[]; owner: string;
   next_step: string; source: Source; quote: string; draft: { to: string; text: string } | null; origin: string; mode: string;
   status: "track" | "dismiss" | null; by?: string;
@@ -45,12 +47,13 @@ const memLabel = (m: Feedback): string => {
     case "scope3": return "Scope 3 left out of the disclosure";
     case "target": return `Target: −${Math.round(m.cut * 100)}% by ${m.by_year} (base year ${m.base_year})`;
     case "triage": return `${m.status === "track" ? "Tracking" : "Dismissed"}: ${m.label}`;
+    case "answer": return `${m.label}: “${m.text.length > 60 ? m.text.slice(0, 60) + "…" : m.text}”`;
   }
 };
 // One decision per subject: a new answer replaces the old one.
 const sameSubject = (a: Feedback, b: Feedback) =>
   a.type === b.type && (a.type === "reading" ? JSON.stringify(a.key) === JSON.stringify((b as any).key)
-    : a.type === "market" ? a.site === (b as any).site : a.type === "triage" ? a.card === (b as any).card : a.type === "scope3" || a.type === "target");
+    : a.type === "market" ? a.site === (b as any).site : a.type === "triage" ? a.card === (b as any).card : a.type === "answer" ? a.req === (b as any).req : a.type === "scope3" || a.type === "target");
 
 // How each kind of figure is shown and typed: percentages as %, pence as p, everything else as is.
 const UNITS: Record<string, { scale: number; pre?: string; post: string; dp: number }> = {
@@ -75,7 +78,8 @@ type Result = {
   frameworks?: Frameworks;
 };
 type FwReq = { id: string; title: string; what: string; asks: Record<string, string | null>; pillar: string; owner: string;
-  status: "covered" | "partial" | "missing"; detail: string; refs: string[]; fix: Need["id"] | null; ask: { to: string; text: string } | null };
+  status: "covered" | "partial" | "missing"; detail: string; refs: string[]; fix: Need["id"] | null; ask: { to: string; text: string } | null;
+  basis: "data" | "document" | "stated" | null; answer?: string };
 type Frameworks = { frameworks: { id: string; name: string; full: string; status: string; source: string; url: string }[];
   requirements: FwReq[]; summary: Record<string, { asked: number; covered: number; partial: number; missing: number }> };
 type Issue = {
@@ -95,7 +99,7 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 14; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 15; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
@@ -556,6 +560,15 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
     onChange({ ...latest.current, result: { ...latest.current.result, found: (latest.current.result.found || []).map((x) => x.id === c.id ? { ...x, status, by: status ? who.trim() || undefined : undefined } : x) } });
   };
 
+  // A typed answer for a framework requirement: recorded with who and when, and the map is re-checked at once (no AI).
+  const answer = async (r: FwReq, text: string) => {
+    const rest = memory.filter((m) => !(m.type === "answer" && m.req === r.id));
+    const next: Feedback[] = text.trim() ? [...rest, { type: "answer", req: r.id, text: text.trim(), label: r.title, at: new Date().toISOString(), ...(who.trim() ? { by: who.trim() } : {}) }] : rest;
+    remember(next);
+    const fw: Frameworks = await post("/api/frameworks", { result: latest.current.result, files: report.files, feedback: next });
+    onChange({ ...latest.current, result: { ...latest.current.result, frameworks: fw } });
+  };
+
   const ev = result.evidence;
   const found = result.found || [];
   const toTriage = found.filter((c) => c.status !== "dismiss").length;
@@ -648,7 +661,16 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
                   </div>
                 );
               })}
-              <div className="total">Total <Ev ev={ev} id="t:total" open={setOpen} /> tCO2e</div>
+              {Object.keys(result.baseline.other?.cats || {}).length > 0 && (
+                <div className="other-src">
+                  <h4>Beyond electricity and gas <small>DESNZ 2025 factors, row by row</small></h4>
+                  {Object.entries(result.baseline.other.cats as Record<string, any>).map(([k, c]) => (
+                    <div className="os-row" key={k}><span>{k} <small>Scope {c.scope}{c.sites?.length ? ` · ${c.sites.join(", ")}` : ""}</small></span><span><Ev ev={ev} id={c.ev} open={setOpen} /> t</span></div>
+                  ))}
+                </div>
+              )}
+              <div className="total">Total Scope 1 + 2 <Ev ev={ev} id="t:total" open={setOpen} /> tCO2e
+                {ev["t:scope3"] && <small className="s3"> · plus Scope 3 from your files <Ev ev={ev} id="t:scope3" open={setOpen} /> t, reported separately</small>}</div>
 
               <h3 className="h" style={{ marginTop: 22 }}>What the agent fixed</h3>
               <ul className="fixes">
@@ -675,7 +697,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
           </div>
           {found.length > 0 && (
             <div className="also">
-              <h3 className="h">Also in your files <small>beyond electricity and gas · not counted in the figures</small></h3>
+              <h3 className="h">Also in your files <small>beyond electricity and gas · {found.filter((c) => c.counted_t).length ? `${found.filter((c) => c.counted_t).length} counted, the rest to look into` : "not counted in the figures"}</small></h3>
               <div className="hint-row">Each item keeps its source and a suggested owner. Draft a message to them, or dismiss it.</div>
               <div className="found-list">
                 {found.map((c) => <FoundCard key={c.id} c={c} onSource={() => setOpen({ source: c.source, title: c.title })} onTriage={(st) => triage(c, st)} />)}
@@ -729,7 +751,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
         </div>
       )}
       {view === "report" && doc === "disclosure" && result.frameworks && (
-        <FrameworksView fw={result.frameworks} openRef={openRef} refLabel={refLabel} onFix={setFixing} />
+        <FrameworksView fw={result.frameworks} openRef={openRef} refLabel={refLabel} onFix={setFixing} onAnswer={answer} who={who} setWho={setWho} />
       )}
       {view === "report" && doc === "disclosure" && (
         <DisclosureView d={result.disclosure} ev={ev} open={setOpen} actions={result.scenario.actions} p={p} total={result.baseline.total_t} onFix={setFixing} />
@@ -1448,8 +1470,14 @@ function FoundCard({ c, onSource, onTriage }: { c: Found; onSource: () => void; 
 const FW_ICON: Record<string, string> = { covered: "✓", partial: "◐", missing: "○" };
 const FW_WORD: Record<string, string> = { covered: "Covered", partial: "Partly", missing: "Missing" };
 
-function FrameworksView({ fw, openRef, refLabel, onFix }: { fw: Frameworks; openRef: (r: string) => void; refLabel: (r: string) => string; onFix: (id: Need["id"]) => void }) {
+function FrameworksView({ fw, openRef, refLabel, onFix, onAnswer, who, setWho }: {
+  fw: Frameworks; openRef: (r: string) => void; refLabel: (r: string) => string; onFix: (id: Need["id"]) => void;
+  onAnswer: (r: FwReq, text: string) => Promise<void>; who: string; setWho: (v: string) => void;
+}) {
   const [sel, setSel] = useState<string | null>(null);
+  const [answering, setAnswering] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [saving, setSaving] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const f = fw.frameworks.find((x) => x.id === sel);
@@ -1484,13 +1512,29 @@ function FrameworksView({ fw, openRef, refLabel, onFix }: { fw: Frameworks; open
               <tr className={`fw-row ${r.status}`}>
                 <td><span className={`fw-st ${r.status}`} title={FW_WORD[r.status]}>{FW_ICON[r.status]}</span><b>{r.title}</b><small>{r.what}</small></td>
                 <td className="fw-ref">{sel === "tcfd" ? r.pillar : r.asks[key]}</td>
-                <td><span className={`fw-word ${r.status}`}>{FW_WORD[r.status]}</span> {r.detail}
+                <td><span className={`fw-word ${r.status}`}>{FW_WORD[r.status]}</span>
+                  {r.basis === "document" && <span className="tag basis">From your documents</span>}
+                  {r.basis === "stated" && <span className="tag basis stated" title="Typed in by the team, not evidenced by a file">Stated by the team</span>} {r.detail}
                   {r.refs.map((x, i) => <button key={x} className="cite" title={refLabel(x)} onClick={() => openRef(x)}>{i + 1}</button>)}</td>
                 <td className="fw-act">
                   {r.fix && <button className="btn small primary" onClick={() => onFix(r.fix!)}>Fix in app</button>}
                   {r.ask && r.status !== "covered" && <button className="btn small" onClick={() => { setAsking(asking === r.id ? null : r.id); setCopied(false); }}>{asking === r.id ? "Close" : "Ask"}</button>}
+                  {(r.status !== "covered" || r.basis === "stated") && <button className="btn small" onClick={() => { setAnswering(answering === r.id ? null : r.id); setDraft(r.answer || ""); }}>{answering === r.id ? "Close" : r.answer ? "Edit answer" : "Answer"}</button>}
                 </td>
               </tr>
+              {answering === r.id && (
+                <tr className="fw-askrow"><td colSpan={4}>
+                  <div className="answer-box">
+                    <label>Your answer for <b>{r.title}</b> <small>{r.what} It’s recorded with your name and the date, and shown as stated by the team.</small>
+                      <textarea rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="e.g. The Audit and Risk Committee reviews climate risk twice a year; the Finance Director owns the programme." /></label>
+                    <div className="row">
+                      <input className="who" value={who} onChange={(e) => setWho(e.target.value)} placeholder="Your name" aria-label="Your name" />
+                      {r.answer && <button className="btn small" disabled={saving} onClick={async () => { setSaving(true); await onAnswer(r, ""); setSaving(false); setAnswering(null); }}>Remove answer</button>}
+                      <button className="btn small primary" disabled={saving || !draft.trim()} onClick={async () => { setSaving(true); await onAnswer(r, draft); setSaving(false); setAnswering(null); }}>{saving ? "Saving…" : "Save answer"}</button>
+                    </div>
+                  </div>
+                </td></tr>
+              )}
               {asking === r.id && r.ask && (
                 <tr className="fw-askrow"><td colSpan={4}>
                   <div className="ask-box">

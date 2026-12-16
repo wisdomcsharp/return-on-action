@@ -8,7 +8,10 @@ every year, so only the two that were checked are given.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+import re
+from typing import Any, Dict, List, Optional
+
+from . import llm
 
 FRAMEWORKS = [
     {"id": "secr", "name": "SECR", "full": "Streamlined Energy and Carbon Reporting",
@@ -83,18 +86,83 @@ REQUIREMENTS = [
 ]
 
 
+def _cats(cats: Dict[str, Dict[str, Any]]) -> str:
+    return ", ".join("%s (%s t)" % (k.lower(), format(c["t"], ",.1f")) for k, c in cats.items())
+
+
 def _ask(owner: str, what: str) -> Dict[str, str]:
     return {"to": owner, "text": f"Hi, for our climate reporting I need: {what} Could you tell me what we have, or who holds it? Thanks."}
 
 
-def assess(state: Dict[str, Any]) -> Dict[str, Any]:
+# What to look for in board minutes, risk registers, policies and plans (rules, when the AI is off).
+DOC_RULES = {
+    "governance": r"board|committee|director|oversight|accountab|responsib\w+ for (climate|sustainab)|remunerat|bonus",
+    "risks": r"physical risk|transition risk|flood|heatwave|overheating|climate[- ]related risk|carbon tax|risk register",
+    "scenario": r"scenario|1\.5\s?°?c|2\s?°c|warming|ngfs|iea",
+    "risk_process": r"risk (management )?(process|framework|appetite|assessment)|principal risk|risk committee|reviewed (quarterly|annually)",
+    "targets": r"net[- ]zero|target|science[- ]based|sbti|reduce (emissions|scope)",
+    "transition": r"transition plan|decarboni[sz]|roadmap|pathway",
+    "capital": r"capex|capital (budget|expenditure|allocat)|approved (?:£|funding|budget)|investment of £",
+    "carbon_price": r"carbon price|shadow price|internal price",
+    "actions": r"(installed|completed|replaced|upgraded|retrofitted)\b",
+}
+DOC_PROMPT = (
+    "You check a company's own documents (board minutes, risk registers, policies, plans, emails) for evidence of climate "
+    "reporting requirements. Requirements: governance (board oversight, management role, link to pay); risks (climate risks "
+    "and opportunities, financial effects); scenario (climate scenario analysis); risk_process (how climate risks are identified "
+    "and managed); targets (emissions targets); transition (a transition plan); capital (money approved for climate projects); "
+    "carbon_price (an internal carbon price); actions (energy efficiency work completed this year). Reply as JSON: "
+    '{"matches":[{"requirement":"one of the ids above","file":"the file name","quote":"the exact words, copied character for character",'
+    '"strength":"full"|"partial","summary":"one short sentence on what it shows"}]}. '
+    "full = the passage clearly answers the requirement; partial = it touches on it. Only quote what is written. An empty list is fine."
+)
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"\s+", " ", t.replace("’", "'").replace("“", '"').replace("”", '"')).strip().lower()
+
+
+def doc_matches(notes: Dict[str, str]) -> List[Dict[str, Any]]:
+    """Passages in the company's own documents that answer a requirement, each quoted word for word from its file."""
+    if not notes:
+        return []
+    if llm.enabled():
+        out = llm.json_call(DOC_PROMPT, "\n\n".join(f"### File: {f}\n{t[:12000]}" for f, t in notes.items()))
+        if isinstance(out, dict) and isinstance(out.get("matches"), list):
+            keep = []
+            for m in out["matches"]:
+                if not isinstance(m, dict) or m.get("requirement") not in DOC_RULES or m.get("file") not in notes:
+                    continue
+                q = str(m.get("quote") or "").strip()
+                if len(q) >= 12 and _norm(q) in _norm(notes[m["file"]]):  # it must be able to show where it read this
+                    keep.append({"req": m["requirement"], "file": m["file"], "quote": q, "mode": "ai",
+                                 "strength": "full" if m.get("strength") == "full" else "partial", "summary": str(m.get("summary") or "")[:200]})
+            return keep
+    keep = []
+    for f, t in notes.items():
+        lines = [l for l in t.split("\n") if not re.match(r"^\s*(from|to|cc|subject|date)\s*:", l, re.I)]
+        for sent in re.split(r"(?<=[.!?])\s+|\n+", "\n".join(lines)):
+            sent = sent.strip()
+            if len(sent) < 25:
+                continue
+            for rid, rx in DOC_RULES.items():
+                if re.search(rx, sent, re.I) and not any(k["req"] == rid and k["file"] == f for k in keep):
+                    keep.append({"req": rid, "file": f, "quote": sent, "mode": "rules", "strength": "partial", "summary": "Found by keyword; check it says what's needed."})
+    return keep
+
+
+def assess(state: Dict[str, Any], matches: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     d = state.get("disclosure") or {}
     need = {n["id"]: n for n in d.get("needs", [])}
     ev = state.get("evidence") or {}
     found = [c for c in state.get("found") or [] if c.get("status") != "dismiss"]
-    s1_open = [c for c in found if c["scope"] == "Scope 1"]
-    s3_open = [c for c in found if c["scope"] == "Scope 3"]
-    fleet = [c for c in found if c["category"] == "Fleet"]
+    lead = lambda c: not c.get("counted_t") and not c.get("counted_by")  # found, but no figure behind it yet
+    s1_open = [c for c in found if c["scope"] == "Scope 1" and lead(c)]
+    s3_open = [c for c in found if c["scope"] == "Scope 3" and lead(c)]
+    fleet = [c for c in found if c["category"] == "Fleet" and lead(c)]
+    other = ((state.get("baseline") or {}).get("other") or {}).get("cats") or {}
+    s1_cats = {k: c for k, c in other.items() if c["scope"] == 1}
+    s3_cats = {k: c for k, c in other.items() if c["scope"] == 3}
     p = (state.get("scenario") or {}).get("portfolio") or {}
     price = (state.get("assumptions") or {}).get("carbon_price")
     acts = [a for a in (state.get("scenario") or {}).get("actions", []) if a.get("selected")]
@@ -105,13 +173,15 @@ def assess(state: Dict[str, Any]) -> Dict[str, Any]:
         out[rid] = {"status": status, "detail": detail, "refs": [r for r in refs if r], "fix": fix, "ask": ask}
 
     # Measured from the bills
+    okwh = sum(c.get("kwh") or 0 for c in other.values())
     put("energy", "partial" if fleet else "covered" if has("kwh:total") else "missing",
-        ("Electricity and gas are measured from the bills. Transport fuel is also asked for by SECR: "
-         f"{fleet[0]['title']}." if fleet else "Electricity and gas, measured from the bills, by site and month.") if has("kwh:total") else "No energy use was found.",
+        (("Electricity and gas are measured from the bills" + (f", plus {okwh:,.0f} kWh of other fuels and vehicle fuel" if okwh else "") + ". ")
+         + (f"Transport fuel is also asked for by SECR: {fleet[0]['title']}." if fleet else "")).strip() if has("kwh:total") else "No energy use was found.",
         ["ev:kwh:total"] + [f"found:{c['id']}" for c in fleet], ask=_ask("Fleet manager", "fuel used by company vehicles in the year, in litres.") if fleet else None)
     put("scope1", "partial" if s1_open else "covered",
-        "Gas burned on site is counted." + (f" Not counted yet: {'; '.join(c['title'] for c in s1_open)}." if s1_open else
-                                           " No other fuels, vehicles or refrigerants were found in the files; confirm there are none."),
+        "Gas burned on site is counted" + (f", and {_cats(s1_cats)} from your files" if s1_cats else "") + "."
+        + (f" Not counted yet: {'; '.join(c['title'] for c in s1_open)}." if s1_open else
+           "" if s1_cats else " No other fuels, vehicles or refrigerants were found in the files; confirm there are none."),
         ["ev:t:scope1"] + [f"found:{c['id']}" for c in s1_open],
         ask=_ask("Facilities manager", "records of any heating oil, LPG, vehicle fuel or refrigerant top-ups in the year.") if s1_open else None)
     mkt = need.get("market", {})
@@ -119,11 +189,13 @@ def assess(state: Dict[str, Any]) -> Dict[str, Any]:
         "Location-based Scope 2 is worked out from the bills." + ("" if mkt.get("done") else " Market-based (needed by CSRD and CDP) needs each supplier's emissions figure."),
         ["ev:t:scope2", "ev:t:scope2m" if has("t:scope2m") else ""], fix=None if mkt.get("done") else "market")
     s3 = need.get("scope3", {})
-    put("scope3", "partial" if s3_open else ("covered" if s3.get("done") else "missing"),
-        (f"Not measured. Leads from your files: {'; '.join(c['title'] for c in s3_open)}." if s3_open else
-         "Recorded as left out of the disclosure, by decision." if s3.get("done") else
-         "Not measured: no purchasing, travel, waste or water data in the files. UK SRS allows a one-year relief; CSRD and CDP ask for significant categories."),
-        [f"found:{c['id']}" for c in s3_open], fix=None if s3.get("done") else "scope3",
+    calc = (f"Calculated from your files: {_cats(s3_cats)}. " if s3_cats else "")
+    put("scope3", "covered" if s3.get("done") and not s3_open else "partial" if (s3_open or s3_cats) else "missing",
+        calc + (f"Leads not yet counted: {'; '.join(c['title'] for c in s3_open)}. " if s3_open else "")
+        + ("The rest is recorded as left out, by decision." if s3.get("done") else
+           "Say which other categories (for example purchased goods) are included or left out." if s3_cats else
+           "Not measured: no purchasing, travel, waste or water data in the files. UK SRS allows a one-year relief; CSRD and CDP ask for significant categories."),
+        (["ev:t:scope3"] if s3_cats else []) + [f"found:{c['id']}" for c in s3_open], fix=None if s3.get("done") else "scope3",
         ask=_ask("Procurement lead", "a spend export by supplier for the year, plus travel and waste records, so we can estimate Scope 3."))
     put("intensity", "covered" if any(k.startswith("int:") for k in ev) else "missing",
         "Emissions per m² of floor area, by site." if any(k.startswith("int:") for k in ev) else "Needs floor areas in the sites list.",
@@ -155,10 +227,35 @@ def assess(state: Dict[str, Any]) -> Dict[str, Any]:
         req = next(r for r in REQUIREMENTS if r["id"] == rid)
         put(rid, "missing", "Not in the data: this comes from the business, not from bills. Ask the owner, or note it as a gap.", [], ask=_ask(req["owner"], what))
 
+    # The company's own documents, and answers typed in by the team, fill what bills can't.
+    if matches is None:
+        from .clean import classify
+        matches = doc_matches(classify(state.get("files") or {})[2])
+    answers = {f["req"]: f for f in state.get("feedback") or [] if f.get("type") == "answer" and f.get("text")}
+    for rid, o in out.items():
+        o["basis"] = "data" if o["status"] != "missing" else None
+        if o["status"] == "covered":
+            continue
+        best = sorted([m for m in matches if m["req"] == rid], key=lambda m: m["strength"] != "full")
+        if best:
+            m = best[0]
+            o["status"] = "covered" if m["strength"] == "full" else "partial"
+            o["basis"] = "document"
+            o["detail"] = f"From {m['file']}: “{m['quote'][:240]}”" + (f" {m['summary']}" if m.get("summary") and m["mode"] == "ai" else "") \
+                + ("" if m["strength"] == "full" else " (touches on it; check it says enough)")
+            o["refs"] = [f"file:{m['file']}"] + o["refs"]
+        if rid in answers:
+            a = answers[rid]
+            o["status"] = "covered"
+            o["basis"] = "stated"
+            o["detail"] = f"Stated by {a.get('by') or 'the team'}{(', ' + a['at'][:10]) if a.get('at') else ''}: “{a['text'][:400]}”" \
+                + (f" Also: {o['detail']}" if o.get("basis") == "document" else "")
+            o["answer"] = a["text"]
+
     reqs = [{**r, **out[r["id"]]} for r in REQUIREMENTS]
     summary = {}
     for f in FRAMEWORKS:
         key = "uksrs" if f["id"] == "tcfd" else f["id"]  # TCFD carries on through UK SRS / IFRS S2
         asked = [r for r in reqs if r["asks"].get(key)]
         summary[f["id"]] = {"asked": len(asked), **{s: sum(r["status"] == s for r in asked) for s in ("covered", "partial", "missing")}}
-    return {"frameworks": FRAMEWORKS, "requirements": reqs, "summary": summary}
+    return {"frameworks": FRAMEWORKS, "requirements": reqs, "summary": summary, "matches": matches}

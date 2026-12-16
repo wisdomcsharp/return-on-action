@@ -1,6 +1,8 @@
 /** The app is served at /, behind the password page when DEMO_PASSWORD is set.
  *  In development the Python API runs on :8000; on Vercel, /api/* is served by api/index.py directly. */
 const nextConfig = {
+  // A full run with the AI on can take 30–40 seconds; the dev proxy's default would cut it off at 30.
+  experimental: { proxyTimeout: 120_000 },
   async rewrites() {
     return process.env.NODE_ENV === "development"
       ? [

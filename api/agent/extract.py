@@ -25,12 +25,17 @@ PROMPT = (
     '"fuel":"electricity"|"gas","kwh":number or null,"cost_gbp":number or null,"page":number}],'
     '"sites":[{"site":"name","type":"Office"|"Warehouse"|"Other","floor_area_m2":number or null,"heating":"","lighting":"",'
     '"tenure":"Owned"|"Leased"|"","roof_m2":number or null,"page":number}],'
-    '"notes":"other facts about energy use, copied word for word, else empty"}. '
+    '"activities":[{"site":"","period_end":"YYYY-MM","type":"what it is, e.g. diesel, heating oil, R410A top-up, general waste to landfill, mixed recycling, '
+    'water, long-haul flight, rail, hotel","quantity":number,"unit":"litres"|"kWh"|"m3"|"tonnes"|"kg"|"km"|"miles"|"nights","cost_gbp":number or null,"page":number}],'
+    '"notes":"other facts about energy use, copied word for word, else empty",'
+    '"text":"for board minutes, risk registers, policies, strategies or plans about climate or sustainability: the relevant text, copied word for word (up to 6000 characters), else empty"}. '
     "Rules: only copy values that are printed or written; never estimate or fill in. Convert MWh to kWh. "
     "For a bill, kwh is the units consumed in the period (not a meter reading). cost_gbp is the charge for the energy itself "
     "(the unit or energy charges), leaving out standing charges, VAT and balances brought forward when the bill shows them "
     "separately; only if it doesn't, use the total for the period. "
-    "If the document is not about energy use or buildings (a photo, a menu, a contract), use kind none and say what it is."
+    "activities are for things other than electricity and mains gas: vehicle fuel, heating oil, LPG, refrigerant top-ups, water, waste, "
+    "business travel and hotel stays. Use kind notes for minutes, policies, risk registers and plans. "
+    "If the document is about none of these (a photo, a menu, a contract), use kind none and say what it is."
 )
 
 HEAD_BILLS = ["Site", "Period", "Fuel", "Usage", "Unit", "Cost (£)", "Notes"]
@@ -89,8 +94,14 @@ def _to_files(name: str, out: Dict[str, Any]) -> Dict[str, str]:
         files[name] = _csv(HEAD_BILLS, bills)
     if sites:
         files[name if not bills else f"{name} · sites"] = _csv(HEAD_SITES, sites)
-    if isinstance(out.get("notes"), str) and out["notes"].strip() and not files:
-        files[name] = str(out["notes"])
+    acts = [[a.get("site", "") or "", str(a.get("period_end") or ""), str(a.get("type") or ""), _f(a.get("quantity")) or "", str(a.get("unit") or ""),
+             _f(a.get("cost_gbp")) or "", f"page {a['page']}" if a.get("page") else ""]
+            for a in as_list(out.get("activities")) if _f(a.get("quantity")) and str(a.get("type") or "").strip()]
+    if acts:
+        files[name if not files else f"{name} · other"] = _csv(["Site", "Period", "Fuel", "Usage", "Unit", "Cost (£)", "Notes"], acts)
+    text = "\n\n".join(str(out.get(k)) for k in ("text", "notes") if isinstance(out.get(k), str) and out[k].strip())
+    if text and not files:
+        files[name] = text
     return files
 
 
@@ -182,5 +193,7 @@ def _extract(name: str, data_b64: str, mime: str = "") -> Dict[str, Any]:
     if not files:
         return {"files": {}, "mode": "ai", "note": f"Nothing to use in {name}: {out.get('reason') or 'no energy figures or sites found'}."}
     nb, ns = len(out.get("bills") or []), len(out.get("sites") or [])
-    found = ", ".join(x for x in [f"{nb} bill{'s' if nb != 1 else ''}" if nb else "", f"{ns} site{'s' if ns != 1 else ''}" if ns else ""] if x) or "notes"
+    na = len([a for a in (out.get("activities") or []) if isinstance(a, dict)])
+    found = ", ".join(x for x in [f"{nb} bill{'s' if nb != 1 else ''}" if nb else "", f"{ns} site{'s' if ns != 1 else ''}" if ns else "",
+                                  f"{na} other item{'s' if na != 1 else ''} (fuel, water, waste, travel…)" if na else ""] if x) or "text, kept as notes"
     return {"files": files, "mode": "ai", "note": f"Read {name} with {llm.model()}: {found}."}
