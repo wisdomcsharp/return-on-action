@@ -13,13 +13,15 @@
 
 <p align="center">
   <b>An open-source carbon accounting agent for UK organisations.</b><br>
-  It reads the energy bills, fuel cards, F-gas logs and emails you already have, works out Scope 1, 2 and 3 emissions,<br>
-  builds a costed decarbonisation plan within your budget, and drafts the disclosure, with every figure traceable to its source.
+  It reads the energy bills, fuel cards, purchase ledgers, HR exports, meter data and emails a company already has,<br>
+  works out Scope 1, 2 and 3 emissions, builds a costed decarbonisation plan within budget, and drafts the disclosure<br>
+  for sign-off, with every figure traceable to its source.
 </p>
 
 <p align="center">
   <a href="https://return-on-action.vercel.app"><b>Live demo</b></a> (password protected) ·
   <a href="#what-it-does">What it does</a> ·
+  <a href="#see-it">See it</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#faq">FAQ</a>
@@ -28,7 +30,8 @@
 <br>
 
 <p align="center">
-  <img src="docs/screenshots/overview.png" alt="Report overview: £208k invested saves £29k a year and cuts emissions by 10%, with the three steps Your data, Best plan and Reports" width="92%">
+  <img src="docs/gifs/tour.gif" alt="A 20-second tour: the sample company's home page, then a report: £208k invested saves £29k a year and cuts emissions by 10%; Your data with monthly energy, emissions by site, suppliers and workforce; the best plan; and the board business case" width="92%">
+  <br><sub>A 20-second tour of the sample company: its reports and what we know, then one report's data, best plan and board case.</sub>
 </p>
 
 ## Why
@@ -128,23 +131,64 @@ Draft, in review, approved: the approver must be someone other than the preparer
 
 ## See it
 
+### Companies
+
+Each company is its own space: its reports, its decisions and one picture of the business built from them. Switch or add one from the header (<kbd>⌘</kbd> <kbd>K</kbd>). It drops down the same way on a phone.
+
 <p align="center">
-  <img src="docs/screenshots/data.png" alt="Energy by month for each site, emissions by site, and emissions beyond electricity and gas: water, refrigerants and fleet, counted with DESNZ 2025 factors" width="92%">
-  <br><sub><b>Your data.</b> Monthly energy by site, emissions by site, and what's beyond electricity and gas. Every underlined number opens its calculation.</sub>
+  <img src="docs/gifs/companies.gif" alt="Opening the company switcher, creating Acme Foods Ltd, landing on its empty page, and switching back to the sample company" width="80%">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="The sample company's home page: its reports on the left and What we know beside them: 303 tCO2e a year, 3 sites, 10 suppliers, sites with their emissions by year, and the largest suppliers" width="92%">
+  <br><sub><b>A company's home.</b> Its reports on the left. Beside them, what we know: emissions, sites over time, suppliers, who owns what, who decided and the methods used. New reports start from it.</sub>
 </p>
 
 <br>
+
+### 1. Your data
+
+<p align="center">
+  <img src="docs/screenshots/data.png" alt="Energy by month for each site, emissions by site, and emissions beyond electricity and gas: water, refrigerants and fleet, counted with DESNZ 2025 factors" width="92%">
+  <br><sub><b>Energy and emissions.</b> Monthly energy by site, emissions by site, and what's beyond electricity and gas. Every underlined number opens its calculation.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/suppliers.png" alt="Suppliers: Scope 3 purchased goods and services, 76.4 tCO2e from £361k of spend, each supplier with its industry, spend, estimate and buttons to ask for or enter their own figure" width="80%">
+  <br><sub><b>Suppliers.</b> A purchase ledger becomes Scope 3 by supplier with Defra's spend-based multipliers. The suppliers making up 80% of spend get a drafted request, and their own figure replaces the estimate.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/people.png" alt="People and safety: 46 employees, 41 FTE, 37% women, 13% turnover, 2 lost-time injuries, 7.8 tCO2e per employee" width="80%">
+  <br><sub><b>People and safety.</b> From an HR export and an incident log: the workforce figures CSRD ESRS S1 asks for, and emissions per employee.</sub>
+</p>
+
+<br>
+
+### 2. Best plan
+
+<p align="center">
+  <img src="docs/gifs/plan.gif" alt="Dragging the budget slider: at £100k the plan drops to £88k invested and a 5% cut; at £420k it grows to £404k and 17%; back at £250k it returns to £208k and 10%" width="92%">
+  <br><sub><b>Re-plans as you go.</b> Move the budget, or any assumption, and it picks the set of actions with the best net value that fits.</sub>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/plan.png" alt="The best plan: budget, assumptions, and each action with its net value, cost, payback and tonnes of CO2e saved" width="80%">
-  <br><sub><b>Best plan.</b> Each action with its cost, payback, net value and tonnes saved. Tick or untick any of them and the plan updates instantly.</sub>
+  <br><sub><b>Every action, priced.</b> Cost, payback, net value and tonnes saved per site. Tick or untick any of them, or click one for the reasoning.</sub>
 </p>
 
 <br>
 
+### 3. Reports
+
+<p align="center">
+  <img src="docs/gifs/signoff.gif" alt="Submitting the report for review as Priya Shah, approving it as Tom Okafor, then changing the plan: the report flags that the figures changed after approval and lists what moved" width="92%">
+  <br><sub><b>Review and sign-off.</b> One person submits, someone else approves, and the figures are locked as a version. Change the data afterwards and it shows exactly which figures moved.</sub>
+</p>
+
 <p align="center">
   <img src="docs/screenshots/frameworks.png" alt="UK SRS requirements matched to the report: Scope 1 covered, Scope 2 and 3 partly covered, targets missing, actions and capital evidenced from board minutes" width="80%">
-  <br><sub><b>Frameworks map.</b> What the report already answers for UK SRS, with evidence from the data and quotes from the company's own documents.</sub>
+  <br><sub><b>Frameworks map.</b> What the report already answers for UK SRS, CSRD, SECR, CDP and TCFD, with evidence from the data and quotes from the company's own documents.</sub>
 </p>
 
 <br>
