@@ -97,5 +97,19 @@ check("accepts numbers that are in the data", numbers_ok("Costs £15,600 and pay
 check("rejects a number that is not in the data", not numbers_ok("Saves £99,999 a year", [15600, 2.3]))
 check("accepts a share written as a percentage", numbers_ok("cuts 15% of emissions", [0.15]))
 
+print("Disclosure uses the same numbers")
+d, E = r["disclosure"], r["evidence"]
+check("Scope 1 + Scope 2 = total footprint", abs(E["t:scope1"]["value"] + E["t:scope2"]["value"] - r["baseline"]["total_t"]) < 0.2)
+ids = [i for sec in d["sections"] for row in sec.get("rows", []) for i in row.get("ev", [])]
+check("every disclosure figure links to evidence", ids and all(i in E for i in ids), [i for i in ids if i not in E])
+check("market-based Scope 2 is not made up", not any(i for i in E if "market" in i) and any("market-based" in n.lower() for n in d["needs"]))
+check("gaps to confirm are listed before publishing", any("Confirm" in n for n in d["needs"]))
+
+print("From recommendation to action")
+check("every action has next steps with owners", all(a.get("next_steps") and all(x["owner"] for x in a["next_steps"]) for a in r["actions"]))
+needs_ask = [i for i in r["issues"] if i["level"] in ("estimated", "filled") or "too high" in i["text"]]
+check("every uncertain reading has a drafted request", needs_ask and all(i.get("ask", {}).get("text") for i in needs_ask))
+check("requests go to the person who sent the figure", any(i["ask"]["to"] == "Facilities Manager" for i in needs_ask if i["level"] == "filled"))
+
 print(f"\n{sum(results)}/{len(results)} passed · {mode}" + (f" · {llm.model()}" if llm.enabled() else ""))
 sys.exit(0 if all(results) else 1)

@@ -18,7 +18,7 @@ from langgraph.graph import END, START, StateGraph
 from . import llm
 from .clean import MONTH_NAMES, classify, clean_bills, extract_readings_offline, read_csv, unit_prices
 from .finance import simulate
-from .reference import ACTIONS, DEFAULT_ASSUMPTIONS, FACTORS
+from .reference import NEXT_STEPS, ACTIONS, DEFAULT_ASSUMPTIONS, FACTORS
 
 
 class State(TypedDict, total=False):
@@ -36,6 +36,7 @@ class State(TypedDict, total=False):
     evidence: Dict[str, Any]
     trace: List[Dict[str, Any]]
     learned: List[str]
+    disclosure: Dict[str, Any]
 
 
 def _ev(state: State, id: str, label: str, value, unit: str, formula: str = "", inputs=None, sources=None, confidence=1.0):
@@ -102,9 +103,15 @@ def ingest(state: State) -> State:
             records.append({"site": key[0], "year": 2025, "month": key[1], "fuel": key[2], "kwh": float(r["kwh"]),
                             "cost": None, "confidence": conf, "source": r["source"], "note": "",
                             "steps": [f"Read from email: “{r.get('quote', '')}”"]})
+            sender = next((l.split(":", 1)[1].strip() for l in text.splitlines() if l.lower().startswith("from:")), "") or f"Facilities, {key[0]}"
             issues.append({"level": "filled", "source": r["source"],
                            "text": f"{key[0]}, {MONTH_NAMES[key[1]-1]} {key[2]}: missing from the bills, filled from {fname}"
-                                   + (" (writer said the reading is rough)" if conf < 0.7 else "")})
+                                   + (" (writer said the reading is rough)" if conf < 0.7 else ""),
+                           "ask": {"to": sender,
+                                   "text": f"Hi, thanks for the {MONTH_NAMES[key[1]-1]} {key[2]} figure for {key[0]} ({float(r['kwh']):,.0f} kWh). "
+                                           + ("You mentioned it was rough. Could you confirm it from the meter or the supplier's bill? "
+                                              if conf < 0.7 else "Could you send the supplier's bill for that month so we have it on file? ")
+                                           + "It goes into our emissions report. Thanks."}})
 
     state.update(sites=sites, records=records, issues=issues)
     fixed = sum(1 for i in issues if i["level"] in ("fixed", "estimated", "filled"))
@@ -190,7 +197,8 @@ def recommend(state: State) -> State:
             note, inputs=ev_inputs, sources=[{"file": a["source"]}])
         actions.append({"id": id_, "type": type_, "name": a["name"], "site": site["name"], "capex": round(capex),
                         "life_years": a["life_years"], "d_elec_kwh": d_elec, "d_gas_kwh": d_gas, "premium": premium,
-                        "t_location": t_loc, "t_market": t_mkt, "assumption": a["source"], "evidence": evidence, "quoted": bool(quote), "ev": f"act:{id_}"})
+                        "t_location": t_loc, "t_market": t_mkt, "assumption": a["source"], "evidence": evidence, "quoted": bool(quote), "ev": f"act:{id_}",
+                        "next_steps": [{"step": st, "owner": ow} for st, ow in NEXT_STEPS.get(type_, [])]})
 
     for s in state["sites"]:
         b = state["baseline"]["sites"][s["name"]]
@@ -388,17 +396,94 @@ def make_brief(scenario: Dict, total_t: float, assumptions: Dict, ai: bool = Tru
     }, "rules"
 
 
+# 6. Disclose: the same numbers, laid out as an emissions disclosure (the content UK SECR asks for, and the
+#    core of a CDP emissions answer). Every figure links to the same evidence as the plan.
+def disclose(state: State) -> State:
+    base, sites = state["baseline"]["sites"], state["sites"]
+    def total(fuel, key):
+        return sum(base[s["name"]][fuel][key] for s in sites)
+    s1, s2 = total("gas", "t"), total("electricity", "t")
+    _ev(state, "t:scope1", "Scope 1 (gas burned on site)", round(s1, 1), "tCO2e", "Sum of each site's gas emissions",
+        inputs=[f"t:{x['name']}:gas" for x in sites])
+    _ev(state, "t:scope2", "Scope 2, location-based (electricity)", round(s2, 1), "tCO2e", "Sum of each site's electricity emissions",
+        inputs=[f"t:{x['name']}:electricity" for x in sites])
+    kwh_e, kwh_g = total("electricity", "kwh"), total("gas", "kwh")
+    _ev(state, "kwh:total", "Total energy use", round(kwh_e + kwh_g), "kWh", "Electricity + gas, all sites",
+        inputs=[f"kwh:{x['name']}:{f}" for x in sites for f in FACTORS])
+    area = sum(x["area"] for x in sites)
+    rows_int = []
+    for x in sites:
+        b = base[x["name"]]
+        if x["area"]:
+            iid = _ev(state, f"int:{x['name']}", f"{x['name']} intensity", round((b["gas"]["t"] + b["electricity"]["t"]) * 1000 / x["area"], 1),
+                      "kgCO2e/m²", f"(gas + electricity tCO2e) × 1000 ÷ {x['area']:,.0f} m²", inputs=[b["gas"]["ev_t"], b["electricity"]["ev_t"]])
+            rows_int.append({"label": x["name"], "ev": [iid]})
+    if area:
+        rows_int.append({"label": "All sites", "ev": [_ev(state, "int:total", "Intensity, all sites", round((s1 + s2) * 1000 / area, 1), "kgCO2e/m²",
+                                                       f"Total tCO2e × 1000 ÷ {area:,.0f} m² floor area", inputs=["t:total"])], "total": True})
+
+    recs = state["records"]
+    measured = sum(1 for r in recs if r["confidence"] >= 1.0)  # straight from a bill, unchanged
+    share = measured / len(recs) if recs else 0
+    gaps = [i for i in state["issues"] if i.get("ask")]  # readings that were estimated, filled or corrected
+    months = sorted({(r["year"], r["month"]) for r in recs})
+    period = f"{MONTH_NAMES[months[0][1]-1]} {months[0][0]} to {MONTH_NAMES[months[-1][1]-1]} {months[-1][0]}" if months else "not known"
+
+    needs = ["Market-based Scope 2 needs your supplier's fuel mix or contracts (REGOs). Until then it is shown as not calculated.",
+             "Scope 3 (suppliers, travel, waste and so on) is not covered by these files.",
+             "No base year or target is set yet: add them to report progress against a goal."]
+    if gaps:
+        needs.insert(0, f"{len(gaps)} reading{'s were' if len(gaps) != 1 else ' was'} estimated, filled or corrected. Confirm them before publishing.")
+
+    state["disclosure"] = {
+        "period": period,
+        "sections": [
+            {"id": "boundary", "title": "What is covered",
+             "text": f"{len(sites)} UK sites under the company's operational control, {area:,.0f} m² of floor area, {period}. "
+                     "Energy is from supplier bills; sites without a full year are scaled up to twelve months."},
+            {"id": "energy", "title": "Energy use", "rows": [
+                *[{"label": f"{x['name']}", "ev": [base[x['name']]['electricity']['ev_kwh'], base[x['name']]['gas']['ev_kwh']], "cols": ["Electricity kWh", "Gas kWh"]} for x in sites],
+                {"label": "Total energy, electricity + gas", "ev": ["kwh:total"], "total": True}]},
+            {"id": "scope1", "title": "Scope 1: direct emissions",
+             "text": "Natural gas burned in boilers and heaters, kWh × the DESNZ 2025 factor for natural gas (gross calorific value).",
+             "rows": [*[{"label": x["name"], "ev": [f"t:{x['name']}:gas"]} for x in sites], {"label": "Total Scope 1", "ev": ["t:scope1"], "total": True}]},
+            {"id": "scope2", "title": "Scope 2: purchased electricity",
+             "text": "Location-based: kWh × the DESNZ 2025 UK grid factor. Market-based: not calculated, because the files hold no "
+                     "supplier fuel mix or renewable certificates (REGOs) to base it on.",
+             "rows": [*[{"label": x["name"], "ev": [f"t:{x['name']}:electricity"]} for x in sites],
+                      {"label": "Total Scope 2 (location-based)", "ev": ["t:scope2"], "total": True},
+                      {"label": "Scope 2 (market-based)", "text": "Not calculated: needs supplier data"}]},
+            {"id": "total", "title": "Total Scope 1 + 2", "rows": [{"label": "Total, location-based", "ev": ["t:total"]}]},
+            {"id": "intensity", "title": "Intensity ratio", "text": "Emissions per square metre of floor area, so sites of different sizes can be compared year on year.", "rows": rows_int},
+            {"id": "quality", "title": "Data quality",
+             "text": f"{measured} of {len(recs)} monthly readings ({share:.0%}) come straight from supplier bills. The other {len(recs) - measured} were "
+                     "estimated from cost, filled from correspondence, or corrected; each is listed below with its source.",
+             "gaps": [{"text": g["text"], "source": g["source"]} for g in gaps]},
+            {"id": "method", "title": "Method and sources",
+             "text": "GHG Protocol Corporate Standard, operational control. Emission factors: "
+                     f"{FACTORS['gas']['source']}; {FACTORS['electricity']['source']}. "
+                     "Calculations are repeatable: every figure links to the readings and factors behind it."},
+        ],
+        "needs": needs,
+        "measured_share": share,
+    }
+    _trace(state, "disclose", f"Drafted an emissions disclosure: Scope 1 {s1:,.0f} t, Scope 2 {s2:,.0f} t, "
+                              f"{share:.0%} of readings measured, {len(needs)} things to confirm.", "rules")
+    return state
+
+
 def build():
     g = StateGraph(State)
     for name, fn in [("ingest", ingest), ("footprint", footprint), ("recommend", recommend),
-                     ("simulate", simulate_node), ("brief", brief)]:
+                     ("simulate", simulate_node), ("brief", brief), ("disclose", disclose)]:
         g.add_node(name, fn)
     g.add_edge(START, "ingest")
     g.add_edge("ingest", "footprint")
     g.add_edge("footprint", "recommend")
     g.add_edge("recommend", "simulate")
     g.add_edge("simulate", "brief")
-    g.add_edge("brief", END)
+    g.add_edge("brief", "disclose")
+    g.add_edge("disclose", END)
     return g.compile()
 
 
@@ -409,4 +494,4 @@ def run(files: Dict[str, str], feedback=None, assumptions=None) -> Dict:
     state = GRAPH.invoke({"files": files, "feedback": feedback or [], "assumptions": assumptions or {},
                           "evidence": {}, "trace": [], "learned": []})
     return {k: state[k] for k in ("sites", "issues", "baseline", "actions", "scenario", "brief", "evidence", "library",
-                                  "trace", "learned", "assumptions")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}
+                                  "trace", "learned", "assumptions", "disclosure")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}

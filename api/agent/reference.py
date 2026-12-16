@@ -164,3 +164,30 @@ ACTIONS = {
         ],
     },
 }
+
+
+# What it takes to make each action happen: the usual steps and who normally owns them.
+# Shown under an action so a recommendation comes with a way to execute it.
+NEXT_STEPS = {
+    "led": [("Lighting survey: count fittings, check emergency lighting", "Facilities"),
+            ("Get two installer quotes, including disposal of old tubes", "Facilities"),
+            ("Approve budget", "Finance"),
+            ("Install out of hours; check light levels against the old layout", "Installer")],
+    "heat_pump": [("Heat-loss survey and check the electrical supply can take the load", "Engineer"),
+                  ("Check planning and any landlord or building constraints", "Estates"),
+                  ("Look for grants that apply, then get quotes", "Sustainability"),
+                  ("Approve budget and plan the switch-over outside the heating season", "Finance")],
+    "destrat": [("Measure the temperature at roof and floor level to confirm the gap", "Facilities"),
+                ("Get quotes for fans and zone controls", "Facilities"),
+                ("Approve budget", "Finance")],
+    "controls": [("Agree changes with the landlord and facilities team", "Estates"),
+                 ("Review heating schedules and set points in the building system", "BMS contractor"),
+                 ("Compare the next 3 months of bills with last year", "Sustainability")],
+    "solar": [("Structural survey of the roof, and confirm its remaining life", "Engineer"),
+              ("Apply to the network operator to connect the panels", "Installer"),
+              ("Get quotes and check planning needs", "Facilities"),
+              ("Approve budget", "Finance")],
+    "tariff": [("Ask suppliers for a tariff backed by REGO certificates for every kWh", "Procurement"),
+               ("Prefer one that funds new wind or solar (a PPA or similar)", "Procurement"),
+               ("Keep the certificates for reporting", "Sustainability")],
+}

@@ -9,6 +9,7 @@ type Action = {
   id: string; type: string; name: string; site: string; capex: number; annual_saving: number; npv: number; tonnes: number;
   payback_years: number | null; cost_per_tonne: number | null; selected: boolean; pinned: "on" | "off" | null;
   why: string; risk: string; ev: string; assumption: string; evidence?: EvidenceNote[];
+  next_steps?: { step: string; owner: string }[];
 };
 type EvidenceNote = {
   what: string; param: string; unit: string; value: number; basis: "official" | "industry" | "estimate" | "yours";
@@ -16,9 +17,13 @@ type EvidenceNote = {
 };
 const BASIS: Record<string, string> = { official: "Official UK data", industry: "Industry guide", estimate: "Estimate", yours: "Your figure" };
 type Feedback =
-  | { type: "reject"; action: string; label: string; reason?: string }
-  | { type: "set"; key: string; value: number; label?: string; shown?: string; reason?: string }
-  | { type: "quote"; action: string; value: number; label?: string; reason?: string };
+  | ({ type: "reject"; action: string; label: string } & Stamp)
+  | ({ type: "set"; key: string; value: number; label?: string; shown?: string } & Stamp)
+  | ({ type: "quote"; action: string; value: number; label?: string } & Stamp);
+// Who made a decision, when, and why: the knowledge that usually leaves with people.
+type Stamp = { reason?: string; by?: string; at?: string };
+const memLabel = (m: Feedback) =>
+  m.type === "reject" ? `Skip ${m.label}` : m.type === "quote" ? `Quote: ${m.label} = ${gbp(m.value)}` : `${m.label || m.key} = ${m.shown ?? m.value}`;
 
 // How each kind of figure is shown and typed: percentages as %, pence as p, everything else as is.
 const UNITS: Record<string, { scale: number; pre?: string; post: string; dp: number }> = {
@@ -36,9 +41,15 @@ const showUnit = (v: number, unit: string) => {
   return `${u.pre || ""}${num(v * u.scale, Number.isInteger(v * u.scale) ? 0 : u.dp)}${u.post}`;
 };
 type Result = {
-  sites: any[]; issues: { level: string; text: string; source: Source }[]; baseline: any; actions: any[]; library: Record<string, any>;
+  sites: any[]; issues: Issue[]; disclosure: Disclosure; baseline: any; actions: any[]; library: Record<string, any>;
   scenario: { actions: Action[]; portfolio: any }; brief: any; evidence: Record<string, Evidence>;
   trace: { node: string; summary: string; mode: string }[]; learned: string[]; assumptions: any; ai: boolean; model: string | null;
+};
+type Issue = { level: string; text: string; source: Source; ask?: { to: string; text: string } };
+type DRow = { label: string; ev?: string[]; cols?: string[]; total?: boolean; text?: string };
+type Disclosure = {
+  period: string; measured_share: number; needs: string[];
+  sections: { id: string; title: string; text?: string; rows?: DRow[]; gaps?: { text: string; source: Source }[] }[];
 };
 type Pins = { include: string[]; exclude: string[] };
 type Report = { v?: number; id: string; name: string; created: string; files: Record<string, string>; result: Result; assume: any; pins: Pins };
@@ -46,18 +57,19 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 5; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 7; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
 const MONTHS = "JFMAMJJASOND".split("");
-const STEP_NAMES: Record<string, string> = { ingest: "Read and clean", footprint: "Footprint", recommend: "Find actions", simulate: "Price the plan", brief: "Write the brief" };
-const STEPS = ["Reading your files", "Fixing messy data", "Working out the footprint", "Finding actions that pay back", "Writing the board report"];
+const STEP_NAMES: Record<string, string> = { ingest: "Read and clean", footprint: "Footprint", recommend: "Find actions", simulate: "Price the plan", brief: "Write the brief", disclose: "Draft the disclosure" };
+const NAME_KEY = "roa-name";
+const STEPS = ["Reading your files", "Fixing messy data", "Working out the footprint", "Finding actions that pay back", "Writing the board report", "Drafting the disclosure"];
 const gbp = (n: number) => (n < 0 ? "−£" : "£") + Math.abs(Math.round(n)).toLocaleString("en-GB");
 const gbpk = (n: number) => (Math.abs(n) >= 1000 ? `${n < 0 ? "−" : ""}£${Math.round(Math.abs(n) / 1000)}k` : gbp(n));
 const num = (n: number, d = 0) => n.toLocaleString("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });
 const fmt = (e: Evidence) =>
-  e.unit === "£/kWh" ? `£${e.value.toFixed(3)}` : e.unit === "kgCO2e/kWh" ? e.value.toFixed(5) : num(e.value, e.unit.startsWith("tCO2e") ? 1 : 0);
+  e.unit === "£/kWh" ? `£${e.value.toFixed(3)}` : e.unit === "kgCO2e/kWh" ? e.value.toFixed(5) : num(e.value, e.unit.startsWith("tCO2e") || e.unit === "kgCO2e/m²" ? 1 : 0);
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
 async function post(path: string, body: any) {
@@ -156,7 +168,7 @@ export default function App() {
       {route.page === "new" && <Create onCreate={create} onCancel={() => go("#/")} />}
       {route.page === "report" && current && <ReportView key={current.id} report={current} meta={meta} memory={memory} remember={remember} onChange={update} />}
       {route.page === "report" && reports && !current && <div className="wrap"><div className="alert">That report isn’t on this device. <button className="link" onClick={() => go("#/")}>See all reports</button></div></div>}
-      {route.page === "list" && (reports ? <List reports={reports} onDelete={(id) => save(reports.filter((r) => r.id !== id))} /> : !error && <Loading />)}
+      {route.page === "list" && (reports ? <List reports={reports} decisions={memory.length} onDelete={(id) => save(reports.filter((r) => r.id !== id))} /> : !error && <Loading />)}
     </>
   );
 }
@@ -167,13 +179,14 @@ function Loading({ text = "Preparing your first report…" }: { text?: string })
 
 /* ───────────────────────── Reports list ───────────────────────── */
 
-function List({ reports, onDelete }: { reports: Report[]; onDelete: (id: string) => void }) {
+function List({ reports, decisions, onDelete }: { reports: Report[]; decisions: number; onDelete: (id: string) => void }) {
   return (
     <div className="wrap">
       <div className="page-head">
         <span className="pill-tag">● Energy & carbon business cases</span>
         <h1>Your reports</h1>
         <p className="lede">Each one turns a pile of bills and notes into a costed plan and a board-ready case. Click a report to open it.</p>
+        {decisions > 0 && <p className="memline"><i />Every report uses the {decisions} decision{decisions === 1 ? "" : "s"} your team has recorded: quotes, corrected figures and actions ruled out.</p>}
       </div>
       <div className="reports">
         {reports.map((r) => {
@@ -311,6 +324,13 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
   const [view, setView] = useState<View>("plan");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<{ ev?: string; source?: Source; title?: string } | null>(null);
+  const [doc, setDoc] = useState<"board" | "disclosure">("board");
+  const [showDecisions, setShowDecisions] = useState(false);
+  const [asking, setAsking] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [who, setWhoState] = useState("");
+  useEffect(() => { setWhoState(localStorage.getItem(NAME_KEY) || ""); }, []);
+  const setWho = (v: string) => { setWhoState(v); localStorage.setItem(NAME_KEY, v); };
   const latest = useRef(report);
   latest.current = report;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -333,7 +353,9 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
   };
 
   // Teaching the agent re-runs it on this report's files; the lesson is kept for every future report too.
-  const teach = async (next: Feedback[]) => {
+  const teach = async (raw: Feedback[]) => {
+    // New decisions get who and when, so the team can see the reasoning later.
+    const next = raw.map((m) => (m.at ? m : { ...m, at: new Date().toISOString(), ...(who.trim() ? { by: who.trim() } : {}) }));
     remember(next); setBusy(true);
     try {
       const r: Result = await post("/api/analyse", { files: report.files, feedback: next, assumptions: pick(assume) });
@@ -378,7 +400,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
       <nav className="stepper">
         <Step id="data" n={1} title="Your data" sub={`${Object.keys(report.files).length} files · ${fixes} fixes`} active={view === "data"} onClick={() => setView("data")} />
         <Step id="plan" n={2} title="Best plan" sub={`${p.ids.length} actions · ${gbpk(p.capex)}`} active={view === "plan"} onClick={() => setView("plan")} />
-        <Step id="report" n={3} title="Board report" sub="Ready to send" active={view === "report"} onClick={() => setView("report")} />
+        <Step id="report" n={3} title="Reports" sub="Board case · Disclosure" active={view === "report"} onClick={() => setView("report")} />
       </nav>
 
       {view === "plan" && (
@@ -387,7 +409,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
           <div className="hint-row">Tick or untick any action. The plan updates instantly. Click a name for the reasoning.</div>
           <div className="list">
             {[...result.scenario.actions].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map((a) => (
-              <ActionRow key={a.id} a={a} colour={siteColour(a.site)} max={Math.max(...result.scenario.actions.map((x) => Math.abs(x.npv)))}
+              <ActionRow key={a.id} a={a} who={who} setWho={setWho} colour={siteColour(a.site)} max={Math.max(...result.scenario.actions.map((x) => Math.abs(x.npv)))}
                 onToggle={() => toggle(a)} onEv={() => setOpen({ ev: a.ev })}
                 onReject={(reason) => teach([...memory, { type: "reject", action: a.id, label: `${a.name} at ${a.site}`, reason }])}
                 onTune={(sets, quote, reason) => {
@@ -399,13 +421,11 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
             ))}
           </div>
           {memory.length > 0 && (
-            <div className="learned">
-              <b>Remembered from you</b>
-              {memory.map((m, i) => (
-                <span key={i} className="mem">{m.type === "reject" ? `Skip ${m.label}` : m.type === "quote" ? `Quote: ${m.label} = ${gbp(m.value)}` : `${m.label || m.key} = ${m.shown ?? m.value}`}
-                  <button aria-label="Forget" onClick={() => teach(memory.filter((_, j) => j !== i))}>×</button></span>
-              ))}
-            </div>
+            <button className="decisions-line" onClick={() => setShowDecisions(true)}>
+              <span className="dl-count">{memory.length}</span>
+              <span><b>Decisions recorded</b> {memLabel(memory[memory.length - 1])}{memory.length > 1 ? ` and ${memory.length - 1} more` : ""}</span>
+              <span className="dl-open">See who, when and why →</span>
+            </button>
           )}
         </section>
       )}
@@ -437,8 +457,21 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
               <h3 className="h" style={{ marginTop: 22 }}>What the agent fixed</h3>
               <ul className="fixes">
                 {result.issues.map((i, k) => (
-                  <li key={k} onClick={() => setOpen({ source: i.source, title: i.text })}>
-                    <span className={`ico ${i.level}`}>{({ fixed: "✓", estimated: "≈", filled: "+", error: "!" } as Record<string, string>)[i.level] || "•"}</span>{i.text}
+                  <li key={k}>
+                    <div className="fx-line">
+                      <button className="fx-text" onClick={() => setOpen({ source: i.source, title: i.text })}>
+                        <span className={`ico ${i.level}`}>{({ fixed: "✓", estimated: "≈", filled: "+", error: "!" } as Record<string, string>)[i.level] || "•"}</span>{i.text}
+                      </button>
+                      {i.ask && <button className="ask" onClick={() => { setAsking(asking === k ? null : k); setCopied(false); }}>{asking === k ? "Close" : "Ask"}</button>}
+                    </div>
+                    {i.ask && asking === k && (
+                      <div className="ask-box">
+                        <div className="ask-to">To: <b>{i.ask.to}</b></div>
+                        <p>{i.ask.text}</p>
+                        <button className="btn small" onClick={() => { navigator.clipboard?.writeText(i.ask!.text); setCopied(true); }}>{copied ? "Copied ✓" : "Copy message"}</button>
+                        <small>When the answer comes back, add it as a file to a new report.</small>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -465,6 +498,15 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
       )}
 
       {view === "report" && (
+        <div className="doc-tabs no-print" role="tablist">
+          <button role="tab" aria-selected={doc === "board"} className={doc === "board" ? "on" : ""} onClick={() => setDoc("board")}>Board case <small>for a decision</small></button>
+          <button role="tab" aria-selected={doc === "disclosure"} className={doc === "disclosure" ? "on" : ""} onClick={() => setDoc("disclosure")}>Disclosure draft <small>SECR, CDP and similar</small></button>
+        </div>
+      )}
+      {view === "report" && doc === "disclosure" && (
+        <DisclosureView d={result.disclosure} ev={ev} open={setOpen} actions={result.scenario.actions} p={p} />
+      )}
+      {view === "report" && doc === "board" && (
         <section className="card report">
           <div className="eyebrow">Business case · for decision</div>
           <h2>{result.brief.headline}</h2>
@@ -509,6 +551,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
 
       <p className="foot">Emission factors DESNZ 2025 · Click any underlined number to see its source</p>
       {open && <Drawer open={open} ev={ev} onOpen={(id) => setOpen({ ev: id })} onClose={() => setOpen(null)} />}
+      {showDecisions && <Decisions memory={memory} onForget={(i) => teach(memory.filter((_, j) => j !== i))} onClose={() => setShowDecisions(false)} />}
     </div>
   );
 }
@@ -620,8 +663,8 @@ function strengthLabel(ev: EvidenceNote[]) {
   return { official: "Sourced", industry: "Partly sourced", estimate: "Estimate" }[strength(ev)];
 }
 
-function ActionRow({ a, colour, max, onToggle, onEv, onReject, onTune }: {
-  a: Action; colour: string; max: number; onToggle: () => void; onEv: () => void; onReject: (r: string) => void;
+function ActionRow({ a, who, setWho, colour, max, onToggle, onEv, onReject, onTune }: {
+  a: Action; who: string; setWho: (v: string) => void; colour: string; max: number; onToggle: () => void; onEv: () => void; onReject: (r: string) => void;
   onTune: (sets: { key: string; value: number; label: string; shown: string }[], quote: number | null | undefined, reason: string) => void;
 }) {
   const [openRow, setOpenRow] = useState(false);
@@ -669,6 +712,12 @@ function ActionRow({ a, colour, max, onToggle, onEv, onReject, onTune }: {
         <div className="arow-more">
           <p>{a.why}</p>
           <p className="risk">⚠ {a.risk}</p>
+          {a.next_steps?.length ? (
+            <div className="next">
+              <div className="evid-h">To make it happen</div>
+              <ol>{a.next_steps.map((x, i) => <li key={i}><span>{x.step}</span><span className="owner">{x.owner}</span></li>)}</ol>
+            </div>
+          ) : null}
           {ev.length > 0 && (
             <div className="evid">
               <div className="evid-h">{mode === "tune" ? "Change any figure. It is remembered for every report." : "Where these numbers come from"}</div>
@@ -694,6 +743,7 @@ function ActionRow({ a, colour, max, onToggle, onEv, onReject, onTune }: {
               ))}
               {mode === "tune" && (
                 <div className="tune">
+                  <label className="who">Your name <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="so the team knows who decided" /></label>
                   <label>Why (optional)<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. installer quote from Acme, May 2026" /></label>
                   <div className="row"><button className="btn primary" onClick={save}>Save and re-plan</button><button className="btn" onClick={() => setMode("")}>Cancel</button></div>
                 </div>
@@ -702,6 +752,7 @@ function ActionRow({ a, colour, max, onToggle, onEv, onReject, onTune }: {
           )}
           {mode === "reject" && (
             <div className="tune">
+              <label className="who">Your name <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="so the team knows who decided" /></label>
               <label>Why isn’t this right for us?<input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. roof due for replacement" /></label>
               <div className="row"><button className="btn primary" onClick={() => onReject(reason)}>Remember and re-plan</button><button className="btn" onClick={() => setMode("")}>Cancel</button></div>
             </div>
@@ -710,6 +761,97 @@ function ActionRow({ a, colour, max, onToggle, onEv, onReject, onTune }: {
         </div>
       )}
     </div>
+  );
+}
+
+function Decisions({ memory, onForget, onClose }: { memory: Feedback[]; onForget: (i: number) => void; onClose: () => void }) {
+  useEffect(() => {
+    const k = (x: KeyboardEvent) => x.key === "Escape" && onClose();
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  const rows = memory.map((m, i) => ({ m, i })).reverse();
+  return (
+    <>
+      <div className="drawer-bg" onClick={onClose} />
+      <aside className="drawer" role="dialog" aria-label="Decisions">
+        <div className="row" style={{ justifyContent: "space-between" }}><b>Decisions recorded</b><button className="link" onClick={onClose}>Close ✕</button></div>
+        <p className="muted-p">Every report uses these, so nobody has to remember them or start again. Forget one and the plan is worked out again.</p>
+        <ol className="timeline">
+          {rows.map(({ m, i }) => (
+            <li key={i}>
+              <div className="tl-meta">{m.at ? day(m.at) : "Earlier"} · {m.by || "Someone on the team"}</div>
+              <div className="tl-what">{memLabel(m)}</div>
+              {m.reason ? <div className="tl-why">“{m.reason}”</div> : <div className="tl-why none">No reason given</div>}
+              <button className="link" onClick={() => onForget(i)}>Forget</button>
+            </li>
+          ))}
+        </ol>
+      </aside>
+    </>
+  );
+}
+
+function DisclosureView({ d, ev, open, actions, p }: { d: Disclosure; ev: Record<string, Evidence>; open: (o: any) => void; actions: Action[]; p: any }) {
+  const planned = actions.filter((a) => a.selected && a.type !== "tariff").sort((a, b) => b.tonnes - a.tonnes);
+  const tariffs = actions.filter((a) => a.selected && a.type === "tariff");
+  const kpis: [string, string][] = [["Scope 1", "t:scope1"], ["Scope 2", "t:scope2"], ["Total", "t:total"], ["Per m²", "int:total"]];
+  return (
+    <section className="card report disclosure">
+      <div className="eyebrow">Emissions disclosure · draft</div>
+      <h2>Scope 1 and 2 emissions, {d.period}</h2>
+      <p className="summary">Covers what UK SECR asks for (energy use, emissions, an intensity ratio, method, and efficiency actions) and the
+        core of a CDP emissions answer. Every figure is the same one the plan uses: click it to see where it comes from.</p>
+      <div className="kpis">
+        {kpis.map(([label, id]) => ev[id] && (
+          <div key={id} className="kpi"><small>{label}</small><b><Ev ev={ev} id={id} open={open} /></b><small>{ev[id].unit}</small></div>
+        ))}
+        <div className="kpi"><small>From bills</small><b>{Math.round(d.measured_share * 100)}%</b><small>of readings, unchanged</small></div>
+      </div>
+
+      <div className="needs">
+        <b>Before publishing</b>
+        <ul>{d.needs.map((n, i) => <li key={i}>{n}</li>)}</ul>
+      </div>
+
+      {d.sections.map((sec) => (
+        <div key={sec.id} className="dsec">
+          <h4>{sec.title}</h4>
+          {sec.text && <p>{sec.text}</p>}
+          {sec.rows && (
+            <table>
+              {sec.rows.some((r) => r.cols) && <thead><tr><th></th>{sec.rows.find((r) => r.cols)!.cols!.map((c) => <th key={c} className="r">{c}</th>)}</tr></thead>}
+              <tbody>
+                {sec.rows.map((r) => (
+                  <tr key={r.label} className={r.total ? "dtot" : ""}>
+                    <td>{r.label}</td>
+                    {r.text ? <td className="r muted" colSpan={2}>{r.text}</td>
+                      : (r.ev || []).map((id, k, all) => <td key={id} className="r" colSpan={!r.cols && all.length === 1 && sec.rows!.some((x) => x.cols) ? 2 : 1}>
+                          <Ev ev={ev} id={id} open={open} /> <small>{ev[id]?.unit}</small></td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {sec.gaps && sec.gaps.length > 0 && (
+            <ul className="dgaps">{sec.gaps.map((g, i) => <li key={i}><button className="link" onClick={() => open({ source: g.source, title: g.text })}>{g.text}</button></li>)}</ul>
+          )}
+        </div>
+      ))}
+
+      <div className="dsec">
+        <h4>Energy efficiency actions planned</h4>
+        {planned.length ? (
+          <table><tbody>
+            {planned.map((a) => <tr key={a.id}><td>{a.name}, {a.site}</td><td className="r"><span className="cut real">−{num(a.tonnes)} t</span></td></tr>)}
+            <tr className="dtot"><td>Planned cut a year</td><td className="r"><span className="cut real">−{num(p.tonnes)} t</span></td></tr>
+          </tbody></table>
+        ) : <p>No actions are in the plan yet.</p>}
+        {tariffs.length > 0 && <p className="footnote">Green tariffs at {tariffs.map((a) => a.site).join(", ")} would lower market-based Scope 2 only; they are not counted as efficiency actions.</p>}
+      </div>
+      <div className="row no-print" style={{ marginTop: 16 }}>
+        <button className="btn primary" onClick={() => window.print()}>Download PDF</button>
+      </div>
+    </section>
   );
 }
 

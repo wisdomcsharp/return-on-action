@@ -164,13 +164,19 @@ def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv"):
                 r["kwh"] = r["cost"] / p
                 r["confidence"] = 0.6
                 r["steps"].append(f"No meter read: estimated £{r['cost']:,.2f} ÷ £{p:.3f}/kWh = {r['kwh']:,.0f} kWh")
-                issues.append({"level": "estimated", "text": f"{label}: estimated bill with no reading, usage inferred from cost", "source": r["source"]})
+                issues.append({"level": "estimated", "text": f"{label}: estimated bill with no reading, usage inferred from cost", "source": r["source"],
+                               "ask": {"to": "Energy supplier or bill payer",
+                                       "text": f"Hi, the {MONTH_NAMES[r['month']-1]} {fuel} bill for {r['site']} was estimated, with no meter reading. "
+                                               f"Could you send the actual reading, or a photo of the meter? We have used about {r['kwh']:,.0f} kWh worked out from the cost for now. Thanks."}})
             elif not (p / 4 < r["cost"] / r["kwh"] < p * 4):
                 bad = r["kwh"]
                 r["kwh"] = r["cost"] / p
                 r["confidence"] = 0.5
                 r["steps"].append(f"Reading {bad:,.0f} kWh implies £{r['cost']/bad:.3f}/kWh vs typical £{p:.3f}; corrected to {r['kwh']:,.0f} kWh")
-                issues.append({"level": "fixed", "text": f"{label}: reading looks ~{bad / r['kwh']:.0f}× too high (likely a typo), corrected from the bill amount", "source": r["source"]})
+                issues.append({"level": "fixed", "text": f"{label}: reading looks ~{bad / r['kwh']:.0f}× too high (likely a typo), corrected from the bill amount", "source": r["source"],
+                               "ask": {"to": "Facilities, " + r["site"],
+                                       "text": f"Hi, the {MONTH_NAMES[r['month']-1]} {fuel} reading for {r['site']} shows {bad:,.0f} kWh, about {bad / r['kwh']:.0f} times what the bill amount suggests. "
+                                               f"Could you check the meter or the bill? We have used {r['kwh']:,.0f} kWh for now. Thanks."}})
     return records, issues
 
 
