@@ -33,7 +33,7 @@ Try it with **a sample company**: each click makes up a new one (2 to 5 UK sites
 Next.js and TypeScript in front. A Python agent behind it, built with LangGraph and served by FastAPI:
 
 ```
-ingest → footprint → recommend → simulate → brief → disclose
+ingest → footprint → recommend → simulate → brief → disclose → uncover
 ```
 
 The AI steps use OpenAI and are optional; without a key the agent runs on rules and says so. Reports and decisions are stored in Postgres (Neon) when a database is connected, and in the browser otherwise.
@@ -41,7 +41,7 @@ The AI steps use OpenAI and are optional; without a key the agent runs on rules 
 ## Run it
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt uvicorn
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt uvicorn
 npm install
 npm run dev      # web on :3000, agent on :8000
 ```
@@ -55,13 +55,40 @@ Open `http://localhost:3000`. Optional settings go in a `.env.local` file (see `
 | `DATABASE_URL` | Postgres connection string; turns on shared team storage |
 | `DEMO_PASSWORD` | Puts the app behind a sign-in page; everyone with the password shares one workspace |
 
+## Project layout
+
+```
+api/                    Python, served by FastAPI (on Vercel, api/index.py is the function)
+  index.py              HTTP routes: analyse, simulate, ask, frameworks, extract, sample, store
+  store.py              Team storage in Postgres, one space per password
+  agent/
+    graph.py            The LangGraph pipeline: every node, and the evidence behind every figure
+    clean.py            Reading messy CSVs: site names, dates, units, duplicates, typos
+    extract.py          Reading PDFs, Excel and photos (the photos and scans need the AI)
+    activity.py         Fuel, vehicles, refrigerants, water, waste and travel × DESNZ 2025 factors
+    reference.py        Official UK prices, factors and costs, each with its source
+    finance.py          Costs, savings, NPV, and the best plan within budget
+    uncover.py          Also found: items beyond electricity and gas, to triage
+    frameworks.py       SECR, UK SRS, CSRD, CDP, TCFD: requirement by requirement
+    ask.py              Answers questions only from the report, every sentence cited
+    samples.py          Made-up sample companies, messy on purpose
+    llm.py              The optional AI calls (none of them is trusted without a check)
+app/                    Next.js entry: page.tsx (routes), layout and styles
+components/             One file per part of the screen: ReportView, Plan, Fixes, Disclosure, Frameworks…
+lib/                    Types, formatting and the API client shared by the components
+tests/                  pytest, one file per area; conftest.py holds the shared sample report
+data/sample/            The fixed sample company
+```
+
 ## Tests
 
 ```bash
-npm run eval
+npm test          # 123 tests, rules only: fast, free, same answer every time
+npm run test:ai   # the same tests with the AI steps on (uses the key in .env.local)
+npm run typecheck
 ```
 
-103 checks covering data cleaning, the footprint, plan quality, the disclosure, items beyond energy and their factors, documents and typed answers, the framework map, answers to questions, and that every number in the reports comes from the data.
+They cover data cleaning, the footprint, plan quality, the disclosure, items beyond energy and their factors, documents and typed answers, the framework map, answers to questions, and that every number in the reports comes from the data. They run on every push (GitHub Actions).
 
 ---
 

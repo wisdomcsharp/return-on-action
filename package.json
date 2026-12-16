@@ -7,7 +7,9 @@
     "api": ".venv/bin/uvicorn api.index:app --port 8000 --reload --reload-dir api",
     "web": "next dev",
     "build": "next build",
-    "eval": ".venv/bin/python -W ignore -m evals.run"
+    "test": ".venv/bin/python -m pytest",
+    "test:ai": "set -a && . ./.env.local && set +a && TEST_WITH_AI=1 .venv/bin/python -m pytest",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "next": "^15.5.31",
