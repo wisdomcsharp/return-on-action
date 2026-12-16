@@ -181,4 +181,92 @@ def generate(seed: int) -> Dict:
     else:
         files["facilities_email.txt"] = "From: Facilities Manager\nTo: Sustainability Lead\nSubject: Odds and ends\n\nHi,\n\n" + "\n".join(extras) + "\n\nThanks,\nFacilities\n"
     files.update(records)
+    files["purchase_ledger.csv"] = ledger(rng, sites, year)
+    files["hr_employees.csv"] = people(rng, sites, year)
+    files["incident_log.csv"] = incidents(rng, sites, year)
+    first = sites[0]
+    files[f"smart_meter_{first['town'].lower()}.csv"] = meter(rng, first, year, TYPICAL[first["type"]]["electricity"] * first["area"] * first["use"])
     return {"name": f"Sample company #{seed % 10000:04d} · {len(sites)} UK sites", "files": files}
+
+
+# Beyond the meters: what the company buys, who works there, safety, and a month of half-hourly electricity.
+# Supplier and people names are made up.
+SUPPLIERS = [  # (name, ledger category, description, typical net spend a year)
+    ("Brightline IT Ltd", "IT services", "Managed IT support and licences", 64000),
+    ("Copperleaf Catering", "Catering", "Staff canteen and meeting catering", 38000),
+    ("Hartwell Cleaning Services", "Cleaning", "Office and warehouse cleaning", 41000),
+    ("Pemberton Rowe LLP", "Legal fees", "Leases and contracts", 22000),
+    ("Kestrel Recruitment", "Agency staff", "Warehouse temporary staff", 56000),
+    ("Ashdown Print & Paper", "Stationery", "Paper, toner and office supplies", 9000),
+    ("Foxglove Furniture", "Furniture", "Desks and chairs for the Manchester refit", 27000),
+    ("Ridgeway Packaging", "Packaging", "Cartons, tape and pallet wrap", 48000),
+    ("Lattice Telecom", "Telecoms", "Mobiles and broadband", 14000),
+    ("Marlow Insurance Brokers", "Insurance", "Property and liability cover", 31000),
+    ("Granite Building Maintenance", "Repairs and maintenance", "Planned maintenance, all sites", 35000),
+    ("Swiftpost Couriers", "Postage and couriers", "Parcels and same-day couriers", 12000),
+]
+FIRST = ["Amara", "Ben", "Chloe", "Dev", "Ella", "Femi", "Grace", "Hassan", "Isla", "Jack", "Kemi", "Liam", "Maya", "Noah", "Olu", "Priya",
+         "Quinn", "Ruth", "Sam", "Tara", "Umar", "Vera", "Will", "Yusuf", "Zara"]
+
+
+def ledger(rng: random.Random, sites: List[Dict], year: int) -> str:
+    rows = []
+    for name, cat, desc, yearly in rng.sample(SUPPLIERS, rng.randint(8, len(SUPPLIERS))):
+        n = rng.choice([4, 12, 12])
+        for i in range(n):
+            m = 1 + i * 12 // n
+            net = yearly * rng.uniform(0.7, 1.3) / n
+            rows.append([f"{year}-{m:02d}-{rng.randint(1, 28):02d}", name, cat, desc, f"{net:.2f}", f"{net * 0.2:.2f}"])
+    # Lines that aren't purchased goods: energy and fuel are counted from usage, rent isn't a supplier purchase,
+    # and one line with no category, for someone to sort out.
+    for m in (3, 6, 9, 12):
+        rows.append([f"{year}-{m:02d}-15", "Northern Power & Gas", "Utilities", "Electricity and gas, all sites", f"{rng.uniform(28000, 36000):.2f}", ""])
+        rows.append([f"{year}-{m:02d}-01", f"{sites[0]['town']} Estates Ltd", "Rent", "Quarterly rent", f"{rng.uniform(60000, 70000):.2f}", ""])
+    rows.append([f"{year}-05-20", "J Patel", "Sundry", "Misc. reimbursement", f"{rng.uniform(200, 900):.2f}", ""])
+    rows.sort()
+    return _csv(["Date", "Supplier", "Category", "Description", "Net (£)", "VAT (£)"], rows)
+
+
+def people(rng: random.Random, sites: List[Dict], year: int) -> str:
+    rows, n = [], 0
+    for s in sites:
+        for _ in range(max(6, int(s["area"] / (90 if s["type"] == "Office" else 400)))):
+            n += 1
+            start = f"{rng.randint(year - 9, year)}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}"
+            if start > f"{year}-12-31":
+                start = f"{year}-06-01"
+            leave = f"{year}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}" if rng.random() < 0.12 and start < f"{year}-01-01" else ""
+            temp = s["type"] != "Office" and rng.random() < 0.25
+            rows.append([f"E{1000 + n}", f"{rng.choice(FIRST)} {chr(65 + rng.randrange(26))}.", rng.choice(_variants(s["name"])),
+                         rng.choice(["Female", "Male", "Female", "Male", "Male", "Prefer not to say"] if s["type"] != "Office" else ["Female", "Male", "Female", "Male", "Non-binary"]),
+                         "Temporary" if temp else "Permanent", rng.choice(["1.0", "1.0", "1.0", "0.8", "0.6"]), start, leave])
+    return _csv(["Employee ID", "Name", "Site", "Gender", "Contract", "FTE", "Start date", "Leave date"], rows)
+
+
+def incidents(rng: random.Random, sites: List[Dict], year: int) -> str:
+    kinds = [("Near miss", 0), ("Near miss", 0), ("First aid", 0), ("Lost time injury", None)]
+    rows = []
+    for _ in range(rng.randint(4, 9)):
+        s = rng.choice([x for x in sites if x["type"] != "Office"] or sites)
+        k, d = rng.choice(kinds)
+        rows.append([f"{year}-{rng.randint(1, 12):02d}-{rng.randint(1, 28):02d}", s["name"], k,
+                     rng.choice(["Manual handling", "Slip on wet floor", "Forklift near pallet racking", "Cut from packaging", "Trip on cable"]),
+                     str(d if d is not None else rng.randint(1, 12))])
+    rows.sort()
+    return _csv(["Date", "Site", "Incident type", "What happened", "Days lost"], rows)
+
+
+def meter(rng: random.Random, site: Dict, year: int, annual_kwh: float) -> str:
+    """Four weeks of half-hourly electricity for one site: busy weekdays, a night load that some nights falls much lower."""
+    from datetime import datetime, timedelta
+    avg_kw = annual_kwh / 8760
+    day_kw, night_kw, quiet_kw = avg_kw * 1.75, avg_kw * 0.62, avg_kw * 0.5
+    t, rows = datetime(year, 1, 6), []
+    quiet = {d for d in range(28) if rng.random() < 0.2}
+    for i in range(28 * 48):
+        ts = t + timedelta(minutes=30 * i)
+        day = (ts - t).days
+        working = ts.weekday() < 5 and 7 <= ts.hour < 19
+        kw = (day_kw if working else (quiet_kw if day in quiet else night_kw)) * rng.uniform(0.9, 1.1)
+        rows.append([ts.strftime("%Y-%m-%d %H:%M"), site["name"], f"{kw / 2:.2f}"])
+    return _csv(["Timestamp", "Site", "kWh"], rows)

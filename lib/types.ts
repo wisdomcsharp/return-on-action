@@ -26,7 +26,8 @@ export type Feedback =
   | ({ type: "scope3" } & Stamp)
   | ({ type: "target"; base_year: number; cut: number; by_year: number } & Stamp)
   | ({ type: "triage"; card: string; status: "track" | "dismiss"; label: string } & Stamp)
-  | ({ type: "answer"; req: string; text: string; label: string } & Stamp);
+  | ({ type: "answer"; req: string; text: string; label: string } & Stamp)
+  | ({ type: "supplier"; supplier: string; t: number; label: string } & Stamp);
 // Something found beyond electricity and gas: kept with its source and an owner, for someone to triage.
 
 export type Found = {
@@ -49,6 +50,41 @@ export type Result = {
   trace: { node: string; summary: string; mode: string }[]; learned: string[]; assumptions: any; ai: boolean; model: string | null;
   found?: Found[];
   frameworks?: Frameworks;
+  wider?: Wider;
+};
+
+// Beyond the meters: what the company buys and from whom, its people, and half-hourly meter data.
+export type Supplier = { name: string; spend: number; kg: number; t: number; share: number; top: boolean; industries: string[]; lines: number;
+  basis: "spend" | "supplier"; by?: string; ask: { to: string; text: string } | null };
+export type Workforce = { year: number; headcount: number; fte: number; gender: Record<string, number>; contract: Record<string, number>;
+  by_site: Record<string, number>; leavers: number; turnover: number | null; incidents: number; lost_time: number; near_misses: number;
+  days_lost: number; fatalities: number; files: string[]; method: string };
+export type Wider = {
+  spend: { suppliers: Supplier[]; spend: number; left_out: { supplier: string; amount: number; why: string; source: Source }[];
+    unmatched: { supplier: string; amount: number; category: string; source: Source }[]; source: { name: string; url: string; file: string; caveat: string } };
+  workforce: Workforce | null;
+  meters: { file: string; site: string | null; ooh_share: number; night_kw: number; best_night_kw: number; avoidable_kwh: number; avoidable_gbp: number; avoidable_t: number; ev: string }[];
+};
+
+// Live data: a CSV link pulled again on sync, readings pushed by a machine, or a sample meter.
+export type Feed = { id: string; name: string; kind: "link" | "push" | "sample"; url?: string; fid?: string; site?: string; kwh?: number; file: string; at?: string; rows?: number; error?: string };
+
+// Review and sign-off: who submitted, reviewed and approved which version of the figures.
+export type SignEvent = { action: "submit" | "approve" | "return" | "reopen"; label: string; by: string; role: string; at: string; note?: string;
+  version: number; figures: Record<string, number>; hash: string };
+export type SignOff = { status: "draft" | "review" | "approved"; history: SignEvent[] };
+
+export type CompanyModel = {
+  reports: number; periods: string[];
+  sites: { name: string; type?: string; area?: number; from?: string; history: { id: string; name: string; period: string; t?: number }[]; change: number | null }[];
+  suppliers: { name: string; spend: number; basis?: string; industries: string[]; history: { id: string; period: string; spend?: number; t?: number; basis?: string }[] }[];
+  people: { name: string; decisions: number; signoffs: number; answers: number; roles: string[]; last: string }[];
+  roles: { role: string; items: { what: string; report: string }[] }[];
+  documents: { name: string; reports: { id: string; name: string }[] }[];
+  methods: { name: string; reports: { id: string; name: string }[] }[];
+  decisions: { total: number; by_type: Record<string, number> };
+  timeline: { at: string; what: string; detail: string; report: string | null }[];
+  known: Record<string, any>[];
 };
 
 export type FwReq = { id: string; title: string; what: string; asks: Record<string, string | null>; pillar: string; owner: string;
@@ -75,7 +111,8 @@ export type Disclosure = {
 
 export type Pins = { include: string[]; exclude: string[] };
 
-export type Report = { v?: number; id: string; name: string; created: string; files: Record<string, string>; result: Result; assume: any; pins: Pins };
+export type Report = { v?: number; id: string; name: string; created: string; files: Record<string, string>; result: Result; assume: any; pins: Pins;
+  feeds?: Feed[]; signoff?: SignOff };
 
 export type Meta = { defaults: Record<string, number>; sources: Record<string, { label: string; source: string; url: string }> };
 

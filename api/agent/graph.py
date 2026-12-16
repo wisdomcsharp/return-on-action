@@ -12,6 +12,7 @@ import copy
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 import json
+import hashlib
 import re
 from typing import Any, Dict, List, TypedDict
 
@@ -42,6 +43,9 @@ class State(TypedDict, total=False):
     found: List[Dict[str, Any]]
     frameworks: Dict[str, Any]
     activities: List[Dict[str, Any]]
+    spend: Dict[str, Any]
+    wider: Dict[str, Any]
+    known: List[Dict[str, Any]]
     docs_key: str
 
 
@@ -116,6 +120,22 @@ def ingest(state: State) -> State:
                        "text": f"No sites list, so I took {len(sites)} site{'s' if len(sites) != 1 else ''} from the bills. "
                                "Add a sites list with floor area, heating, lighting and whether you own each site to get "
                                "lighting, heating and solar actions."})
+    # The company model: what earlier reports already established about a site fills what this upload leaves out.
+    prior = {(k.get("name") or "").lower(): k for k in state.get("known") or []}
+    for x in sites:
+        k = prior.get(x["name"].lower()) or prior.get((canonical_site(x["name"], list(prior))[0] or "").lower())
+        if not k:
+            continue
+        filled = [f for f, key in (("floor area", "area"), ("heating", "heating"), ("lighting", "lighting"), ("tenure", "tenure")) if not x.get(key) and k.get(key)]
+        for f, key in (("floor area", "area"), ("heating", "heating"), ("lighting", "lighting"), ("tenure", "tenure")):
+            if not x.get(key) and k.get(key):
+                x[key] = float(k[key]) if key == "area" else k[key]
+        if not x.get("type") or x["type"] == _site_type(x["name"]) and k.get("type"):
+            x["type"] = k.get("type") or x["type"]
+        if filled:
+            x["row"] = x.get("row") or {"file": f"Company model: {k.get('from') or 'an earlier report'}"}
+            issues.append({"level": "info", "source": {"file": f"Company model: {k.get('from') or 'an earlier report'}"},
+                           "text": f"{x['name']}: {', '.join(filled)} taken from the company model ({k.get('from') or 'an earlier report'}), as this upload has no sites list for it"})
     # Bills for a site that isn't on the sites list: add the site rather than drop its bills.
     known = [s["name"] for s in sites]
     for n in _sites_from_bills(bill_files):
@@ -300,6 +320,11 @@ def footprint(state: State) -> State:
     # each row with its DESNZ 2025 factor (sheet and row). Scope 1 joins the total; Scope 3 is reported beside it.
     from .activity import activities
     acts = activities(state["files"], [x["name"] for x in state["sites"]])
+    # What the company buys: Scope 3 purchased goods and services from the ledger, by supplier (see wider.py).
+    from .wider import spend as _spend
+    sp = _spend(state["files"], sorted({a["cat"] for a in acts}), state.get("feedback"))
+    acts = acts + sp["lines"]
+    state["spend"] = sp
     state["activities"] = acts
     # A table that was skipped by the energy reader but counted here: say what it was counted as, not "skipped".
     for f in {a["source"]["file"] for a in acts}:
@@ -316,11 +341,21 @@ def footprint(state: State) -> State:
                     i.update(level="info", text=f"{f}: rows for {m.group(1)} kept out of the energy figures and counted as Scope {sc} instead"
                                                 + (" (not energy, so not in the SECR kWh)" if not any(a["kwh"] for a in same) else "")
                                                 + ", with DESNZ 2025 factors")
+    from .wider import kinds as _kinds
+    said = {"ledger": "a purchase ledger: spend by supplier, counted as Scope 3 purchased goods and services with Defra's spend-based multipliers (see Suppliers)",
+            "people": "an HR export: headcount, FTE, gender and leavers, for the workforce figures CSRD asks for",
+            "incidents": "an incident log: lost-time injuries, days lost and near misses",
+            "interval": "half-hourly electricity readings: used to see what runs out of hours (see Also found)"}
+    for f, k in _kinds(state["files"]).items():
+        for i in state["issues"]:
+            if i.get("source", {}).get("file") == f and ("not a sites list or a bill export" in i["text"] or "counted with DESNZ" in i["text"]):
+                i.update(level="info", text=f"{f}: read as {said[k]}")
     cats: Dict[str, Dict[str, Any]] = {}
     for i, a in enumerate(acts):
-        a["ev"] = _ev(state, f"o:{i}", f"{a['site'] or a['source']['file']}: {a['label']}, {a['qty']:,g} {a['unit']}", round(a["kg"] / 1000, 3), "tCO2e",
-                      f"{a['qty']:,g} {a['unit']} × {a['factor']:g} kgCO2e per {a['unit'].rstrip('s') if a['unit'] != 'miles' else 'mile'} ÷ 1000",
-                      sources=[a["source"], {"file": a["factor_src"]}])
+        a["ev"] = _ev(state, f"o:{i}", f"{a['label']}, £{a['qty']:,.0f}" if a["unit"] == "£" else f"{a['site'] or a['source']['file']}: {a['label']}, {a['qty']:,g} {a['unit']}",
+                      round(a["kg"] / 1000, 3), "tCO2e",
+                      a.get("formula") or f"{a['qty']:,g} {a['unit']} × {a['factor']:g} kgCO2e per {a['unit'].rstrip('s') if a['unit'] != 'miles' else 'mile'} ÷ 1000",
+                      sources=[a["source"], {"file": a["factor_src"]}], confidence=0.5 if a.get("basis") == "spend" else 0.9 if a.get("basis") == "supplier" else 1.0)
         c = cats.setdefault(a["cat"], {"t": 0.0, "scope": a["scope"], "ids": [], "kwh": 0.0, "sites": [], "files": []})
         c["t"] += a["kg"] / 1000
         c["kwh"] += a["kwh"]
@@ -348,6 +383,23 @@ def footprint(state: State) -> State:
     prices = unit_prices(state["records"])
     _ev(state, "price:electricity", "Electricity unit price (median of bills)", prices["electricity"], "£/kWh", "Median of cost ÷ kWh across bills")
     _ev(state, "price:gas", "Gas unit price (median of bills)", prices["gas"], "£/kWh", "Median of cost ÷ kWh across bills")
+    # People and safety (CSRD ESRS S1), and when electricity is used (half-hourly data): see wider.py.
+    from .wider import interval as _interval, workforce as _workforce
+    names = [x["name"] for x in state["sites"]]
+    years = [r["year"] for r in state["records"]]
+    wf = _workforce(state["files"], names, max(set(years), key=years.count) if years else None)
+    if wf:
+        _ev(state, "people:headcount", f"Employees on 31 December {wf['year']}", wf["headcount"], "people", wf["method"], sources=[{"file": f} for f in wf["files"]])
+        if wf["fte"]:
+            _ev(state, "people:fte", f"Full-time equivalents on 31 December {wf['year']}", wf["fte"], "FTE", "Sum of FTE of everyone employed on that date",
+                sources=[{"file": f} for f in wf["files"]])
+            _ev(state, "int:fte", "Emissions per full-time employee", round(total / wf["fte"], 2), "tCO2e/FTE", "Total Scope 1 + 2 ÷ FTE",
+                inputs=["t:total", "people:fte"])
+    meters = _interval(state["files"], names, prices["electricity"], FACTORS["electricity"]["kg_per_kwh"])
+    for i, m in enumerate(meters):
+        m["ev"] = _ev(state, f"ooh:{i}", f"{m['site'] or m['file']}: electricity that looks avoidable out of hours", m["avoidable_kwh"], "kWh a year", m["method"],
+                      inputs=["price:electricity", "factor:electricity"], sources=[{"file": m["file"]}], confidence=0.7)
+    state["wider"] = {"spend": {k: v for k, v in sp.items() if k != "lines"}, "workforce": wf, "meters": meters}
     state["baseline"] = {"sites": base, "total_t": total, "prices": prices,
                          "other": {"cats": {k: {x: v for x, v in c.items() if x != "ids"} for k, c in cats.items()}, "scope1_t": s1o, "scope3_t": s3, "kwh": okwh}}
     _trace(state, "footprint", f"Baseline: {total:,.0f} tCO2e a year across {len(base)} sites"
@@ -756,6 +808,21 @@ def uncover_node(state: State) -> State:
     for sec in (state.get("disclosure") or {}).get("sections", []):
         if sec["id"] == "scope1" and s1:
             sec["gaps"] = (sec.get("gaps") or []) + [{"text": f"Not counted yet: {c['title']} (from {c['source']['file']}; see Also found)", "source": c["source"]} for c in s1]
+    for m in (state.get("wider") or {}).get("meters", []):
+        if m["avoidable_kwh"] <= 0:
+            continue
+        cards.append({"id": "ooh-" + hashlib.sha1(m["file"].encode()).hexdigest()[:8], "category": "Out-of-hours electricity", "scope": "Scope 2",
+            "title": f"{m['site'] or m['file']}: about {m['avoidable_kwh']:,} kWh a year used out of hours that the building has shown it can do without",
+            "detail": (f"{m['ooh_share']:.0%} of the electricity in {m['file']} was used outside 07:00-19:00 on weekdays. Most nights ran at {m['night_kw']} kW, "
+                       f"but the quietest nights ran at {m['best_night_kw']} kW. Matching that every night saves about £{m['avoidable_gbp']:,} and {m['avoidable_t']} tCO2e a year."),
+            "why": "What runs when nobody is in (lights, heating pumps, servers, vending machines) is usually the cheapest saving: it needs timers and a walk round, not capital.",
+            "sites": [m["site"]] if m["site"] else [], "owner": "Facilities manager",
+            "next_step": "Walk round after hours to list what is on, then set timers or controls for it.",
+            "source": {"file": m["file"]}, "quote": "", "draft": {"to": "Facilities manager", "text":
+                f"Hi, the half-hourly data shows {m['site'] or 'the site'} using about {m['night_kw']} kW overnight, against {m['best_night_kw']} kW on its quietest nights. "
+                "Could you do an after-hours walk round to see what's left on, and set timers where you can? It's worth about "
+                f"£{m['avoidable_gbp']:,} a year. Thanks."},
+            "origin": "rules", "mode": "rules", "status": None, "counted_ev": [m["ev"]]})
     state["found"] = cards
     from .frameworks import assess  # which framework requirements this report answers, now that everything is known
     pending = _DOCS.pop(state.get("docs_key") or "", None)
@@ -790,15 +857,15 @@ _POOL = ThreadPoolExecutor(max_workers=4)
 _DOCS: Dict[str, Any] = {}
 
 
-def run(files: Dict[str, str], feedback=None, assumptions=None) -> Dict:
+def run(files: Dict[str, str], feedback=None, assumptions=None, known=None) -> Dict:
     from .clean import classify
     from .frameworks import doc_matches
     key = uuid.uuid4().hex
     _DOCS[key] = _POOL.submit(doc_matches, classify(files)[2])
     try:
         state = GRAPH.invoke({"files": files, "feedback": feedback or [], "assumptions": assumptions or {},
-                              "evidence": {}, "trace": [], "learned": [], "docs_key": key})
+                              "evidence": {}, "trace": [], "learned": [], "docs_key": key, "known": known or []})
     finally:
         _DOCS.pop(key, None)
     return {k: state[k] for k in ("sites", "issues", "baseline", "actions", "scenario", "brief", "evidence", "library",
-                                  "trace", "learned", "assumptions", "disclosure", "found", "frameworks")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}
+                                  "trace", "learned", "assumptions", "disclosure", "found", "frameworks", "wider")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}

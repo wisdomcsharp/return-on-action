@@ -198,7 +198,9 @@ def _note_cards_ai(notes: Dict[str, str], sites: List[Dict], plan: List[str]) ->
 
 def uncover(files: Dict[str, str], sites: List[Dict], actions: List[Dict], feedback: List[Dict], acts: Optional[List[Dict]] = None):
     site_files, bill_files, notes, unknown_names = classify(files)
-    unknown = {n: files[n] for n in unknown_names}
+    from .wider import kinds  # ledgers, HR files and half-hourly data are read by wider.py, not left as leads
+    own = kinds(files)
+    unknown = {n: files[n] for n in unknown_names if n not in own}
     names, areas = [s["name"] for s in sites], {s["name"]: s.get("area") or 0 for s in sites}
     cards = _rows_cards(bill_files, unknown, names, areas)
     mode = "rules"

@@ -6,17 +6,20 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { go, pick, post } from "../lib/api";
 import { downloadPdf } from "../lib/pdf";
 import { ELEC, GAS, gbp, gbpk, memLabel, NAME_KEY, num, sameSubject, SITE_COLOURS, STEP_NAMES } from "../lib/format";
-import type { Action, Disclosure, Feedback, Found, Frameworks, FwReq, Meta, Need, Pins, Report, Result, Source, View } from "../lib/types";
+import type { Action, Disclosure, Feed, Feedback, Found, Frameworks, FwReq, Meta, Need, Pins, Report, Result, Source, View } from "../lib/types";
 import { AskBox } from "./Ask";
 import { ACCEPT, readUploads } from "./Create";
 import { DisclosureView } from "./Disclosure";
 import { Decisions, FixPanel } from "./Fixes";
 import { FoundCard } from "./Found";
 import { FrameworksView } from "./Frameworks";
+import { ConnectFeed, FeedList, pullFeed } from "./Feeds";
+import { SignOffBar } from "./SignOff";
+import { Suppliers, Workforce } from "./Wider";
 import { ActionBrief, ActionRow, Assumptions } from "./Plan";
 import { AiBadge, BeforeAfter, Drawer, Ev, Monthly, Stat, Step } from "./ui";
 
-export function ReportView({ report, meta, memory, remember, onChange }: { report: Report; meta: Meta | null; memory: Feedback[]; remember: (m: Feedback[]) => void; onChange: (r: Report) => void }) {
+export function ReportView({ report, meta, memory, remember, onChange, known }: { report: Report; meta: Meta | null; memory: Feedback[]; remember: (m: Feedback[]) => void; onChange: (r: Report) => void; known: Record<string, any>[] }) {
   const [view, setView] = useState<View>("plan");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<{ ev?: string; source?: Source; title?: string } | null>(null);
@@ -32,11 +35,13 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
     const settle = () => new Promise((r) => setTimeout(r, 120));
     try {
       setOpenAct(null); setView("report"); setDoc("board"); await settle();
-      const board = document.querySelector<HTMLElement>(".report:not(.disclosure)")?.cloneNode(true) as HTMLElement | undefined;
+      const signoff = document.querySelector<HTMLElement>(".report.signoff")?.cloneNode(true) as HTMLElement | undefined;
+      const board = document.querySelector<HTMLElement>(".report.board")?.cloneNode(true) as HTMLElement | undefined;
       setDoc("disclosure"); await settle();
       const disclosure = document.querySelector<HTMLElement>(".report.disclosure")?.cloneNode(true) as HTMLElement | undefined;
       setView(was.view); setDoc(was.doc); setOpenAct(was.openAct);
       const name = (report.name || "report").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase();
+      if (signoff) { signoff.querySelectorAll(".so-history").forEach((n) => n.remove()); board?.prepend(signoff); }
       await downloadPdf([board, disclosure].filter(Boolean) as HTMLElement[], `${name}.pdf`);
     } catch (e) {
       console.error(e);
@@ -88,7 +93,7 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
     const next = raw.map((m) => (m.at ? m : { ...m, at: new Date().toISOString(), ...(who.trim() ? { by: who.trim() } : {}) }));
     remember(next); setBusy(true);
     try {
-      const r: Result = await post("/api/analyse", { files: report.files, feedback: next, assumptions: pick(assume) });
+      const r: Result = await post("/api/analyse", { files: report.files, feedback: next, assumptions: pick(assume), known });
       onChange({ ...latest.current, result: r, assume: r.assumptions, pins: { include: [], exclude: [] } });
     } finally { setBusy(false); }
   };
@@ -107,11 +112,56 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
   const rebuild = async () => {
     setBusy(true); setRebuildError("");
     try {
-      const r: Result = await post("/api/analyse", { files: draftFiles, feedback: memory, assumptions: pick(assume) });
+      const r: Result = await post("/api/analyse", { files: draftFiles, feedback: memory, assumptions: pick(assume), known });
       onChange({ ...latest.current, files: draftFiles, result: r, assume: r.assumptions, pins: { include: [], exclude: [] } });
       setReadNotes([]);
     } catch (e: any) { setRebuildError(e.message || String(e)); }
     finally { setBusy(false); }
+  };
+
+  // Live feeds: pull each one, use what it returns as its file, and rebuild with every decision kept.
+  const [connecting, setConnecting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const feeds = report.feeds || [];
+  const syncFeeds = async (list: Feed[] = latest.current.feeds || []) => {
+    if (!list.length) return;
+    setSyncing(true); setRebuildError("");
+    const files = { ...latest.current.files };
+    const done = await Promise.all(list.map(async (f) => {
+      try { const d = await pullFeed(f); if (d.text.trim()) files[f.file] = d.text; return { ...f, at: d.at, rows: d.rows, error: undefined }; }
+      catch (e: any) { return { ...f, error: e.message || String(e) }; }
+    }));
+    try {
+      const r: Result = await post("/api/analyse", { files, feedback: memory, assumptions: pick(latest.current.assume), known });
+      onChange({ ...latest.current, files, feeds: done, result: r, assume: r.assumptions });
+      setDraftFiles(files);
+    } catch (e: any) { onChange({ ...latest.current, feeds: done }); setRebuildError(e.message || String(e)); }
+    finally { setSyncing(false); }
+  };
+  // Opening a report re-syncs feeds older than six hours, so the figures are current without anyone pressing a button.
+  useEffect(() => {
+    const stale = (report.feeds || []).some((f) => !f.at || Date.now() - new Date(f.at).getTime() > 6 * 3600 * 1000);
+    if (stale) syncFeeds(report.feeds);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report.id]);
+  const addFeed = async (f: Feed) => {
+    const d = await pullFeed(f);  // fails here, in the panel, if the link doesn't work
+    const files = { ...latest.current.files, [f.file]: d.text };
+    const nf = { ...f, at: d.at, rows: d.rows };
+    const r: Result = await post("/api/analyse", { files, feedback: memory, assumptions: pick(latest.current.assume), known });
+    onChange({ ...latest.current, files, feeds: [...(latest.current.feeds || []), nf], result: r, assume: r.assumptions });
+    setDraftFiles(files);
+  };
+  const removeFeed = async (f: Feed) => {
+    if (!confirm(`Disconnect “${f.name}”? Its data is removed from this report and the report is rebuilt.`)) return;
+    const files = { ...latest.current.files }; delete files[f.file];
+    setSyncing(true);
+    try {
+      const r: Result = await post("/api/analyse", { files, feedback: memory, assumptions: pick(latest.current.assume), known });
+      onChange({ ...latest.current, files, feeds: (latest.current.feeds || []).filter((x) => x.id !== f.id), result: r, assume: r.assumptions });
+      setDraftFiles(files);
+    } catch (e: any) { setRebuildError(e.message || String(e)); }
+    finally { setSyncing(false); }
   };
 
   const redraft = async () => {
@@ -157,6 +207,10 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
     onChange({ ...latest.current, result: { ...latest.current.result, frameworks: fw } });
   };
 
+  // A supplier's own emissions figure replaces the spend estimate: a decision like any other (who, when).
+  const supplierFigure = (supplier: string, t: number | null) => teach([...memory.filter((m) => !(m.type === "supplier" && m.supplier === supplier)),
+    ...(t == null ? [] : [{ type: "supplier" as const, supplier, t, label: supplier }])]);
+
   const ev = result.evidence;
   const found = result.found || [];
   const toTriage = found.filter((c) => c.status !== "dismiss").length;
@@ -174,6 +228,7 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
           <button className="back" onClick={() => go("#/")}>← All reports</button>
           <AiBadge result={result} />
           {busy && <span className="chip rules">Re-planning…</span>}
+          {syncing && <span className="chip rules">Syncing live data…</span>}
         </div>
         <div className="hero-line">
           <Stat big={gbpk(p.capex)} small="invest" />
@@ -283,6 +338,8 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
               </ul>
             </div>
           </div>
+          {result.wider && <Suppliers w={result.wider} ev={ev} open={setOpen} busy={busy} onFigure={supplierFigure} />}
+          {result.wider && <Workforce w={result.wider} ev={ev} open={setOpen} />}
           {found.length > 0 && (
             <div className="also">
               <h3 className="h">Also in your files <small>beyond electricity and gas · {found.filter((c) => c.counted_t).length ? `${found.filter((c) => c.counted_t).length} counted, the rest to look into` : "not counted in the figures"}</small></h3>
@@ -308,6 +365,7 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
               setDraftFiles((d) => ({ ...d, ...r.files })); setReadNotes(r.notes);
             }} />
           </div>
+          <FeedList feeds={feeds} busy={busy || syncing} onSync={() => syncFeeds()} onRemove={removeFeed} onConnect={() => setConnecting(true)} />
           {reading && <div className="hint reading"><span className="spin" />{reading}</div>}
           {readNotes.length > 0 && <ul className="read-notes">{readNotes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
           {filesChanged && (
@@ -332,6 +390,7 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
         </section>
       )}
 
+      {view === "report" && <SignOffBar report={report} who={who} setWho={setWho} onChange={(so) => onChange({ ...latest.current, signoff: so })} />}
       {view === "report" && (
         <div className="doc-tabs no-print" role="tablist">
           <button role="tab" aria-selected={doc === "board"} className={doc === "board" ? "on" : ""} onClick={() => setDoc("board")}>Board case <small>for a decision</small></button>
@@ -345,7 +404,7 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
         <DisclosureView d={result.disclosure} ev={ev} open={setOpen} actions={result.scenario.actions} p={p} total={result.baseline.total_t} onFix={setFixing} />
       )}
       {view === "report" && doc === "board" && (
-        <section className="card report">
+        <section className="card report board">
           <div className="eyebrow">Business case · for decision</div>
           <h2>{result.brief.headline}</h2>
           <p className="summary">{result.brief.summary}</p>
@@ -394,6 +453,7 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
       )}
 
       <p className="foot">Emission factors DESNZ 2025 · Click any underlined number to see its source</p>
+      {connecting && <ConnectFeed sites={result.sites.map((x: any) => ({ name: x.name, kwh: result.baseline.sites[x.name]?.electricity?.kwh || 0 }))} onAdd={addFeed} onClose={() => setConnecting(false)} />}
       {open && <Drawer open={open} ev={ev} onOpen={(id) => setOpen({ ev: id })} onClose={() => setOpen(null)} />}
       {fixing && <FixPanel id={fixing} result={result} memory={memory} busy={busy} who={who} setWho={setWho}
         onDecide={decide} onGo={setFixing} onClose={() => setFixing(null)} />}

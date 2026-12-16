@@ -21,7 +21,7 @@ export function FrameworksView({ fw, openRef, refLabel, onFix, onAnswer, who, se
   return (
     <section className="card fw no-print">
       <div className="eyebrow">Frameworks · what this draft already answers</div>
-      <p className="fw-note">{sel ? "" : "Click a framework to see each requirement. "}A map, not a compliance check: the climate requirements of each framework, at headline level, matched to this report’s data.</p>
+      <p className="fw-note">{sel ? "" : "Click a framework to see each requirement. "}A map, not a compliance check: the climate, supplier and workforce requirements of each framework, at headline level, matched to this report’s data.</p>
       <div className="fw-cards" role="tablist">
         {fw.frameworks.map((x) => {
           const s = fw.summary[x.id];

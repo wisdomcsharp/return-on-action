@@ -166,8 +166,10 @@ def _row(r: Dict[str, str], file: str, sites: List[str]) -> Optional[Dict[str, A
 
 
 def activities(files: Dict[str, str], sites: List[str]) -> List[Dict[str, Any]]:
+    from .wider import kinds  # ledgers, HR files and half-hourly data have their own reader
     _, bill_files, _, unknown = classify(files)
-    tables = dict(bill_files) | {n: files[n] for n in unknown}
+    own = kinds(files)
+    tables = {n: t for n, t in (dict(bill_files) | {n: files[n] for n in unknown}).items() if n not in own}
     out = []
     for file, text in tables.items():
         for i, r in enumerate(read_csv(text), start=2):

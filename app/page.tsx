@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { go, parseRoute, post } from "../lib/api";
 import { MEMORY_KEY, REPORTS_KEY, VERSION } from "../lib/format";
-import type { Action, Feedback, Meta, Report, Result, Route } from "../lib/types";
+import type { Action, CompanyModel, Feedback, Meta, Report, Result, Route } from "../lib/types";
+import { slim } from "../lib/model";
 import { Create } from "../components/Create";
 import { ReportView } from "../components/ReportView";
 import { List, Loading } from "../components/ReportsList";
@@ -17,6 +18,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [meta, setMeta] = useState<Meta | null>(null);
   const [shared, setShared] = useState(false);
+  const [model, setModel] = useState<CompanyModel | null>(null);
 
   // Team storage (Postgres) when the server has it; this browser's storage otherwise, and always as a cache.
   const remote = useRef(false);
@@ -97,6 +99,14 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, [save, sync]);
 
+  // The company model: rebuilt from every report and decision whenever either changes (no AI, a few milliseconds).
+  useEffect(() => {
+    if (!reports?.length) return;
+    const t = setTimeout(() => { post("/api/model", { reports: reports.map(slim), memory }).then(setModel).catch(() => { /* the model is extra: reports still work */ }); }, 400);
+    return () => clearTimeout(t);
+  }, [reports, memory]);
+  const known = model?.known || [];
+
   const remember = (next: Feedback[]) => {
     localStorage.setItem(MEMORY_KEY, JSON.stringify(next)); setMemory(next);
     if (remote.current) fetch("/api/store/memory", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(next) }).catch(() => { /* retried on the next decision */ });
@@ -109,7 +119,7 @@ export default function App() {
   });
 
   const create = async (name: string, files: Record<string, string>) => {
-    const result: Result = await post("/api/analyse", { files, feedback: memory });
+    const result: Result = await post("/api/analyse", { files, feedback: memory, known });
     const r: Report = { v: VERSION, id: Math.random().toString(36).slice(2, 9), name, created: new Date().toISOString(), files, result, assume: result.assumptions, pins: { include: [], exclude: [] } };
     save([r, ...(reports || [])]);
     go(`#/r/${r.id}`);
@@ -130,9 +140,9 @@ export default function App() {
 
       {error && <div className="wrap"><div className="alert">{error}</div></div>}
       {route.page === "new" && <Create onCreate={create} onCancel={() => go("#/")} />}
-      {route.page === "report" && current && <ReportView key={current.id} report={current} meta={meta} memory={memory} remember={remember} onChange={update} />}
+      {route.page === "report" && current && <ReportView key={current.id} report={current} meta={meta} memory={memory} remember={remember} onChange={update} known={known} />}
       {route.page === "report" && reports && !current && <div className="wrap"><div className="alert">That report isn’t on this device. <button className="link" onClick={() => go("#/")}>See all reports</button></div></div>}
-      {route.page === "list" && (reports ? <List reports={reports} decisions={memory.length} shared={shared} onDelete={(id) => save(reports.filter((r) => r.id !== id))} /> : !error && <Loading />)}
+      {route.page === "list" && (reports ? <List reports={reports} decisions={memory.length} shared={shared} model={model} onDelete={(id) => save(reports.filter((r) => r.id !== id))} /> : !error && <Loading />)}
     </>
   );
 }

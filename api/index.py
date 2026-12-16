@@ -47,7 +47,8 @@ def _token(password: str) -> str:
 async def gate(request: Request, call_next):
     password = os.environ.get("DEMO_PASSWORD")
     open_paths = ("/api/login", "/api/health", "/robots.txt")
-    if password and request.url.path not in open_paths:
+    # Machines push readings with their own secret key instead of the sign-in cookie (see feeds.py).
+    if password and request.url.path not in open_paths and not request.url.path.startswith("/api/feeds/push/"):
         if not hmac.compare_digest(request.cookies.get(COOKIE, ""), _token(password)):
             return JSONResponse({"detail": "Not signed in"}, status_code=401)
     response = await call_next(request)
@@ -153,7 +154,7 @@ def assumptions():
 def analyse(body: dict = Body(default={})):
     files = body.get("files") or sample_files()
     try:
-        return run(files, body.get("feedback"), body.get("assumptions"))
+        return run(files, body.get("feedback"), body.get("assumptions"), body.get("known"))
     except MissingInput as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:  # never a bare 500: say what happened, and log the detail
@@ -198,3 +199,54 @@ def redraft(body: dict = Body(...)):
     a = complete_assumptions(body.get("assumptions") or {}, body["prices"])
     brief, mode = make_brief(body["scenario"], body["total_t"], a, ai=True)
     return {"brief": brief, "brief_mode": mode}
+
+
+@app.post("/api/model")
+def company_model(body: dict = Body(...)):
+    """The company model: every report and decision joined into one picture (see agent/model.py)."""
+    from agent.model import build
+    return build(body.get("reports") or [], body.get("memory") or [])
+
+
+# Live feeds (see feeds.py)
+@app.post("/api/feeds/pull")
+def feed_pull(body: dict = Body(...)):
+    import feeds
+    try:
+        return feeds.pull(str(body.get("url") or ""))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.get("/api/feeds/sample-meter")
+def feed_sample(site: str = "Head office", kwh: float = 200000):
+    import feeds
+    return feeds.sample_meter(site[:80], kwh)
+
+
+@app.post("/api/feeds")
+def feed_create(request: Request, body: dict = Body(...)):
+    import feeds
+    return feeds.create(_team(request), str(body.get("name") or "Feed"))
+
+
+@app.get("/api/feeds/{fid}")
+def feed_read(fid: str, request: Request):
+    import feeds
+    r = feeds.read(_team(request), fid)
+    if not r:
+        raise HTTPException(404, "That feed isn't in this workspace.")
+    return r
+
+
+@app.post("/api/feeds/push/{token}")
+async def feed_push(token: str, request: Request):
+    """Readings from a meter, building system or accounting tool: CSV in the body, the feed's secret key in the address."""
+    import feeds
+    body = (await request.body()).decode("utf-8-sig", errors="replace")
+    try:
+        return feeds.push(token, body)
+    except KeyError as e:
+        raise HTTPException(404, str(e).strip("'"))
+    except ValueError as e:
+        raise HTTPException(422, str(e))

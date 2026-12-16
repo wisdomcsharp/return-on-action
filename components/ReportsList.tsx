@@ -3,14 +3,15 @@
 /** The list of saved reports. */
 import { go } from "../lib/api";
 import { day, gbpk, num } from "../lib/format";
-import type { Report } from "../lib/types";
+import type { CompanyModel as Model, Report } from "../lib/types";
+import { CompanyModel } from "./CompanyModel";
 import { Create } from "./Create";
 
 export function Loading({ text = "Preparing your first report…" }: { text?: string }) {
   return <div className="loading"><div><div className="spin" />{text}</div></div>;
 }
 
-export function List({ reports, decisions, shared, onDelete }: { reports: Report[]; decisions: number; shared: boolean; onDelete: (id: string) => void }) {
+export function List({ reports, decisions, shared, model, onDelete }: { reports: Report[]; decisions: number; shared: boolean; model: Model | null; onDelete: (id: string) => void }) {
   return (
     <div className="wrap">
       <div className="page-head">
@@ -42,6 +43,7 @@ export function List({ reports, decisions, shared, onDelete }: { reports: Report
         })}
         <button className="rrow add" onClick={() => go("#/new")}>+ Create report</button>
       </div>
+      <CompanyModel m={model} />
     </div>
   );
 }

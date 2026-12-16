@@ -96,6 +96,34 @@ Supplier quotes, corrected readings, typed answers and rejected actions are reco
 
 </td>
 </tr>
+<tr>
+<td valign="top">
+
+**Measures the value chain and the workforce**<br>
+Purchase ledgers become Scope 3 purchased goods by supplier, with Defra's spend-based multipliers, until each supplier's own figure replaces the estimate. HR and incident exports give the workforce figures CSRD asks for.
+
+</td>
+<td valign="top">
+
+**Stays live**<br>
+Connect a CSV link (a Google Sheet or any export) or let meters and building systems push readings to a private address. Half-hourly data shows what runs out of hours, measured against the building's own quietest nights.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Keeps one model of the company**<br>
+Every report, file and decision joins one picture of the business: sites over time, suppliers, who owns what, who decided and approved, and which methods each figure rests on. New reports start from it.
+
+</td>
+<td valign="top">
+
+**Signs off with a trail**<br>
+Draft, in review, approved: the approver must be someone other than the preparer, each approval locks the figures as a version, and any later change to the data shows exactly which figures moved.
+
+</td>
+</tr>
 </table>
 
 ## See it
@@ -154,16 +182,20 @@ The AI steps (reading photos and messy text, writing the brief, answering questi
 | Fuel and fleet | Fuel-card exports, heating oil and LPG deliveries, mileage | Scope 1, and energy use for SECR |
 | Refrigerants | F-gas logs: R410A, R32, R134a, R404A, R407C and R22 top-ups | Scope 1 |
 | Water, waste, travel | Water bills, waste registers by stream and route, flights, rail, taxis, hotels | Scope 3, reported beside the Scope 1 and 2 total |
+| Purchase ledger | Accounting exports: supplier, category, net amount (Xero, Sage, QuickBooks or any CSV) | Scope 3 purchased goods and services, by supplier |
+| People | HR exports (site, gender, contract, FTE, start and leave dates) and incident logs | CSRD ESRS S1 workforce and safety figures, and emissions per employee |
+| Half-hourly electricity | Smart meter or AMR exports, or a live feed | Out-of-hours use and what looks avoidable |
 | Documents | Board minutes, risk registers, policies, emails | Evidence for governance, risk, targets and transition plans |
 
 ## Sources and standards
 
 - **Emission factors:** [UK government GHG conversion factors for company reporting 2025](https://www.gov.uk/government/collections/government-conversion-factors-for-company-reporting) (DESNZ, full set). Each factor in the code names the sheet and row it was read from.
+- **Spend-based factors:** [Defra and University of Leeds spend-based emissions multipliers by SIC, 2023](https://www.gov.uk/government/statistics/uks-carbon-footprint/carbon-footprint-for-the-uk-and-england-to-2023) (kgCO2e per £, excluding VAT; Open Government Licence). Defra describes them as an initial assessment, so each estimate is labelled and replaced by the supplier's own figure when one is given.
 - **Boundary:** GHG Protocol Corporate Standard, operational control.
 - **Prices and costs:** DESNZ quarterly energy prices, DESNZ solar PV cost data and Feed-in Tariff load factors, each figure labelled with its source in the app.
 - **Frameworks mapped:** SECR (Streamlined Energy and Carbon Reporting), UK Sustainability Reporting Standards S1 and S2, CSRD with ESRS E1, CDP climate change, and TCFD (now carried on in IFRS S2).
 
-The frameworks view maps climate requirements to the report's data. It isn't a compliance check or legal advice.
+The frameworks view maps climate, supplier and workforce requirements to the report's data. It isn't a compliance check or legal advice.
 
 ## Quick start
 
@@ -237,13 +269,16 @@ To stop the app, click the terminal and press <kbd>Ctrl</kbd> + <kbd>C</kbd>. To
 
 ```
 api/                    Python, served by FastAPI (on Vercel, api/index.py is the function)
-  index.py              HTTP routes: analyse, simulate, ask, frameworks, extract, sample, store
+  index.py              HTTP routes: analyse, simulate, ask, frameworks, extract, sample, store, model, feeds
   store.py              Team storage in Postgres, one space per password
+  feeds.py              Live data: CSV links, readings pushed with a secret key, a sample meter
   agent/
     graph.py            The LangGraph pipeline: every node, and the evidence behind every figure
     clean.py            Reading messy CSVs: site names, dates, units, duplicates, typos
     extract.py          Reading PDFs, Excel and photos (the photos and scans need the AI)
     activity.py         Fuel, vehicles, refrigerants, water, waste and travel × DESNZ 2025 factors
+    wider.py            Purchase ledgers × Defra spend factors, suppliers, workforce, half-hourly data
+    model.py            The company model: every report and decision joined into one picture
     reference.py        Official UK prices, factors and costs, each with its source
     finance.py          Costs, savings, NPV, and the best plan within budget
     uncover.py          Also found: items beyond electricity and gas, to triage
@@ -256,6 +291,7 @@ components/             One file per part of the screen: ReportView, Plan, Fixes
 lib/                    Types, formatting and the API client shared by the components
 tests/                  pytest, one file per area; conftest.py holds the shared sample report
 data/sample/            The fixed sample company
+data/factors/           Defra's spend-based multipliers, with their source and licence
 docs/                   README banner and screenshots
 ```
 
@@ -264,12 +300,12 @@ docs/                   README banner and screenshots
 ## Tests
 
 ```bash
-npm test          # 125 tests, rules only: fast, free, same answer every time
+npm test          # 156 tests, rules only: fast, free, same answer every time
 npm run test:ai   # the same tests with the AI steps on
 npm run typecheck
 ```
 
-They cover data cleaning, the footprint, plan quality, the disclosure, emissions beyond energy and their factors, document evidence and typed answers, the frameworks map, answers to questions, and that every number in a report comes from the data. They run on every push.
+They cover data cleaning, the footprint, plan quality, the disclosure, emissions beyond energy and their factors, document evidence and typed answers, the frameworks map, spend-based Scope 3 and supplier figures, workforce figures, out-of-hours electricity, the company model, live feeds and their safety checks, answers to questions, and that every number in a report comes from the data. They run on every push.
 
 ## FAQ
 
@@ -282,13 +318,13 @@ Multiply each site's kWh by that year's conversion factor: natural gas burned on
 <details>
 <summary><b>Does it calculate Scope 3?</b></summary>
 <br>
-Yes, for what's in your files: water supply and treatment, waste by stream and route, and business travel (flights with radiative forcing, rail, taxis, mileage claims and hotel nights). Categories it can't calculate, such as purchased goods and services, are listed as gaps with a drafted request, not estimated.
+Yes, for what's in your files: purchased goods and services from a purchase ledger (Defra's spend-based multipliers by industry, replaced by each supplier's own figure when they give one), water supply and treatment, waste by stream and route, and business travel (flights with radiative forcing, rail, taxis, mileage claims and hotel nights). Spend already counted from activity data, such as energy or fuel, is left out so nothing is counted twice. Categories with no data are listed as gaps with a drafted request, not guessed.
 </details>
 
 <details>
 <summary><b>Is it a SECR or UK SRS compliance tool?</b></summary>
 <br>
-No. It produces a disclosure draft and shows, requirement by requirement, what the report already answers, what's missing and who can provide it. A person still reviews and signs off the disclosure.
+No. It produces a disclosure draft and shows, requirement by requirement, what the report already answers, what's missing and who can provide it. People still review and sign it off: the app records who submitted and who approved each version, and flags any change after approval.
 </details>
 
 <details>

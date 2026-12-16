@@ -50,6 +50,12 @@ REQUIREMENTS = [
     {"id": "scope3", "title": "Scope 3 emissions", "what": "Emissions in the value chain: purchased goods, travel, waste, water and others.",
      "asks": {"secr": None, "uksrs": "S2 ¶29(a): Scope 3, with the categories included (one-year relief)", "esrs": "E1-8 Gross Scope 3, significant categories", "cdp": "Scope 3 emissions by category"},
      "pillar": "Metrics and targets", "owner": "Procurement lead"},
+    {"id": "suppliers", "title": "Supplier engagement", "what": "Which suppliers drive value-chain emissions, and whether their own figures are used.",
+     "asks": {"secr": None, "uksrs": "S2 ¶29(a): Scope 3 measurement, preferring supplier data", "esrs": "E1-8 Scope 3: share from supplier-specific data", "cdp": "Value chain engagement"},
+     "pillar": "Metrics and targets", "owner": "Procurement lead"},
+    {"id": "workforce", "title": "Own workforce", "what": "Employees by gender, contract and site, leavers, and health and safety.",
+     "asks": {"secr": None, "uksrs": None, "esrs": "S1-6 Characteristics of employees; S1-14 Health and safety", "cdp": None},
+     "pillar": "Metrics and targets", "owner": "HR lead"},
     {"id": "intensity", "title": "Intensity ratio", "what": "Emissions relative to a measure of the business, such as floor area or revenue.",
      "asks": {"secr": "At least one intensity ratio", "uksrs": None, "esrs": None, "cdp": "Emissions intensity"},
      "pillar": "Metrics and targets", "owner": "Finance lead"},
@@ -193,12 +199,42 @@ def assess(state: Dict[str, Any], matches: Optional[List[Dict[str, Any]]] = None
     put("scope3", "covered" if s3.get("done") and not s3_open else "partial" if (s3_open or s3_cats) else "missing",
         calc + (f"Leads not yet counted: {'; '.join(c['title'] for c in s3_open)}. " if s3_open else "")
         + ("The rest is recorded as left out, by decision." if s3.get("done") else
-           "Say which other categories (for example purchased goods) are included or left out." if s3_cats else
+           ("Say which other categories (for example capital goods or upstream transport) are included or left out." if "Purchased goods and services" in s3_cats
+            else "Say which other categories (for example purchased goods) are included or left out.") if s3_cats else
            "Not measured: no purchasing, travel, waste or water data in the files. UK SRS allows a one-year relief; CSRD and CDP ask for significant categories."),
         (["ev:t:scope3"] if s3_cats else []) + [f"found:{c['id']}" for c in s3_open], fix=None if s3.get("done") else "scope3",
         ask=_ask("Procurement lead", "a spend export by supplier for the year, plus travel and waste records, so we can estimate Scope 3."))
-    put("intensity", "covered" if any(k.startswith("int:") for k in ev) else "missing",
-        "Emissions per m² of floor area, by site." if any(k.startswith("int:") for k in ev) else "Needs floor areas in the sites list.",
+    wider = state.get("wider") or {}
+    sp, wf = wider.get("spend") or {}, wider.get("workforce")
+    sups = sp.get("suppliers") or []
+    if sups:
+        top = [x for x in sups if x.get("top")]
+        own = [x for x in top if x.get("basis") == "supplier"]
+        put("suppliers", "covered" if top and len(own) == len(top) else "partial",
+            f"{len(sups)} suppliers, £{sp.get('spend', 0):,.0f} of spend; {len(top)} make up 80% of it. "
+            + (f"{len(own)} of those gave their own emissions figure; the rest are spend-based estimates." if own else
+               "All are spend-based estimates (Defra multipliers) for now: ask the largest for their own figure."),
+            ["ev:t:other:Purchased goods and services"], fix=None,
+            ask=None if len(own) == len(top) else _ask("Procurement lead", f"emissions figures from our largest suppliers ({', '.join(x['name'] for x in top if x.get('basis') != 'supplier')[:200]})."))
+    else:
+        put("suppliers", "missing", "No purchase ledger in the files, so suppliers can't be ranked by spend.", [],
+            ask=_ask("Finance lead", "an export of the purchase ledger for the year: supplier, category and net amount."))
+    if wf:
+        g = ", ".join(f"{v} {k}" for k, v in wf["gender"].items())
+        put("workforce", "covered" if wf["headcount"] and wf["incidents"] is not None and any(f for f in wf["files"]) else "partial",
+            f"{wf['headcount']} employees ({wf['fte']} FTE) on 31 December {wf['year']}: {g}. "
+            + (f"Turnover {wf['turnover']:.0%}. " if wf.get("turnover") is not None else "")
+            + (f"{wf['lost_time']} lost-time incidents, {wf['days_lost']:g} days lost, {wf['near_misses']} near misses." if wf["incidents"] else "No incident log in the files."),
+            ["ev:people:headcount", "ev:people:fte" if has("people:fte") else ""],
+            ask=None if wf["incidents"] else _ask("Health and safety lead", "the incident log for the year: lost-time injuries, days lost and near misses."))
+        if not wf["incidents"]:
+            out["workforce"]["status"] = "partial"
+    else:
+        put("workforce", "missing", "No HR export in the files.", [],
+            ask=_ask("HR lead", "an export of employees for the year (site, gender, contract, FTE, start and leave dates) and the incident log."))
+    ints = [k for k in ev if k.startswith("int:")]
+    put("intensity", "covered" if ints else "missing",
+        ("Emissions per m² of floor area, by site" + (", and per full-time employee." if "int:fte" in ev else ".")) if ints else "Needs floor areas in the sites list.",
         [next((f"ev:{k}" for k in ev if k.startswith("int:")), "")])
     put("method", "covered", "DESNZ 2025 factors, operational boundary, with every estimate listed in the disclosure draft.",
         ["ev:factor:electricity", "ev:factor:gas"])

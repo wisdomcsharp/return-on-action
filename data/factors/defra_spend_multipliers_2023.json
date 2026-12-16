@@ -1,0 +1,573 @@
+{
+ "title": "Spend-based emissions multipliers by SIC, 2023",
+ "publisher": "Defra and the University of Leeds",
+ "release": "UK and England's carbon footprint to 2023 (published 30 June 2026)",
+ "url": "https://www.gov.uk/government/statistics/uks-carbon-footprint/carbon-footprint-for-the-uk-and-england-to-2023",
+ "file": "https://assets.publishing.service.gov.uk/media/6a3ce5fa33bc5beefd3c4983/spend_based_emissions_multipliers_1997_to_2023.ods",
+ "sheet": "SIC_multipliers_2023",
+ "unit": "kgCO2e per \u00a3 (current prices, excluding VAT)",
+ "licence": "Open Government Licence 3.0",
+ "caveat": "Average full supply-chain emissions per \u00a3 for each industry: Defra says they give an initial assessment, and activity data or supplier figures should replace them where possible.",
+ "rows": [
+  {
+   "sic": "1",
+   "name": "Products of agriculture, hunting and related services",
+   "kg_per_gbp": 1.981395
+  },
+  {
+   "sic": "2",
+   "name": "Products of forestry, logging and related services",
+   "kg_per_gbp": 0.153838
+  },
+  {
+   "sic": "3",
+   "name": "Fish and other fishing products; aquaculture products; support services to fishing",
+   "kg_per_gbp": 0.660928
+  },
+  {
+   "sic": "5",
+   "name": "Coal and lignite",
+   "kg_per_gbp": 1.518163
+  },
+  {
+   "sic": "6",
+   "name": "Crude petroleum and natural gas",
+   "kg_per_gbp": 0.243258
+  },
+  {
+   "sic": "7",
+   "name": "Metal ores",
+   "kg_per_gbp": 0.0
+  },
+  {
+   "sic": "8",
+   "name": "Other mining and quarrying products",
+   "kg_per_gbp": 0.743798
+  },
+  {
+   "sic": "9",
+   "name": "Mining support services",
+   "kg_per_gbp": 1.545411
+  },
+  {
+   "sic": "10.1",
+   "name": "Preserved meat and meat products",
+   "kg_per_gbp": 0.713635
+  },
+  {
+   "sic": "10.2 -3",
+   "name": "Processed and preserved fish, crustaceans, molluscs, fruit and vegetables",
+   "kg_per_gbp": 0.607087
+  },
+  {
+   "sic": "10.4",
+   "name": "Vegetable and animal oils and fats",
+   "kg_per_gbp": 0.692111
+  },
+  {
+   "sic": "10.5",
+   "name": "Dairy products",
+   "kg_per_gbp": 0.905247
+  },
+  {
+   "sic": "10.6",
+   "name": "Grain mill products, starches and starch products",
+   "kg_per_gbp": 0.64205
+  },
+  {
+   "sic": "10.7",
+   "name": "Bakery and farinaceous products",
+   "kg_per_gbp": 0.483777
+  },
+  {
+   "sic": "10.8",
+   "name": "Other food products",
+   "kg_per_gbp": 0.597304
+  },
+  {
+   "sic": "10.9",
+   "name": "Prepared animal feeds",
+   "kg_per_gbp": 0.813323
+  },
+  {
+   "sic": "11.01-6",
+   "name": "Alcoholic beverages",
+   "kg_per_gbp": 0.657796
+  },
+  {
+   "sic": "11.07",
+   "name": "Soft drinks",
+   "kg_per_gbp": 0.455983
+  },
+  {
+   "sic": "12",
+   "name": "Tobacco products",
+   "kg_per_gbp": 0.632553
+  },
+  {
+   "sic": "13",
+   "name": "Textiles",
+   "kg_per_gbp": 0.692816
+  },
+  {
+   "sic": "14",
+   "name": "Wearing apparel",
+   "kg_per_gbp": 0.692784
+  },
+  {
+   "sic": "15",
+   "name": "Leather and related products",
+   "kg_per_gbp": 0.731629
+  },
+  {
+   "sic": "16",
+   "name": "Wood and of products of wood and cork, except furniture; articles of straw and plaiting materials",
+   "kg_per_gbp": 0.432747
+  },
+  {
+   "sic": "17",
+   "name": "Paper and paper products",
+   "kg_per_gbp": 0.66916
+  },
+  {
+   "sic": "18",
+   "name": "Printing and recording services",
+   "kg_per_gbp": 0.348493
+  },
+  {
+   "sic": "19",
+   "name": "Coke and refined petroleum products",
+   "kg_per_gbp": 1.045575
+  },
+  {
+   "sic": "20.3",
+   "name": "Paints, varnishes and similar coatings, printing ink and mastics",
+   "kg_per_gbp": 0.993342
+  },
+  {
+   "sic": "20.4",
+   "name": "Soap and detergents, cleaning and polishing preparations, perfumes and toilet preparations",
+   "kg_per_gbp": 0.728274
+  },
+  {
+   "sic": "20.5",
+   "name": "Other chemical products",
+   "kg_per_gbp": 0.993343
+  },
+  {
+   "sic": "20A",
+   "name": "Industrial gases, inorganics and fertilisers (all inorganic chemicals) - 20.11/13/15",
+   "kg_per_gbp": 0.955168
+  },
+  {
+   "sic": "20B",
+   "name": "Petrochemicals - 20.14/16/17/60",
+   "kg_per_gbp": 0.993344
+  },
+  {
+   "sic": "20C",
+   "name": "Dyestuffs, agro-chemicals - 20.12/20",
+   "kg_per_gbp": 0.966083
+  },
+  {
+   "sic": "21",
+   "name": "Basic pharmaceutical products and pharmaceutical preparations",
+   "kg_per_gbp": 0.219005
+  },
+  {
+   "sic": "22",
+   "name": "Rubber and plastic products",
+   "kg_per_gbp": 0.643716
+  },
+  {
+   "sic": "23.5-6",
+   "name": "Cement, lime, plaster and articles of concrete, cement and plaster",
+   "kg_per_gbp": 2.081254
+  },
+  {
+   "sic": "23OTHER",
+   "name": "Glass, refractory, clay, other porcelain and ceramic, stone and abrasive products - 23.1-4/7-9",
+   "kg_per_gbp": 1.552006
+  },
+  {
+   "sic": "24.1-3",
+   "name": "Basic iron and steel",
+   "kg_per_gbp": 0.774278
+  },
+  {
+   "sic": "24.4-5",
+   "name": "Other basic metals and casting",
+   "kg_per_gbp": 0.031969
+  },
+  {
+   "sic": "25.4",
+   "name": "Weapons and ammunition",
+   "kg_per_gbp": 0.432405
+  },
+  {
+   "sic": "25OTHER",
+   "name": "Fabricated metal products, excl. machinery and equipment and weapons & ammunition - 25.1-3/25.5-9",
+   "kg_per_gbp": 0.567727
+  },
+  {
+   "sic": "26",
+   "name": "Computer, electronic and optical products",
+   "kg_per_gbp": 0.53641
+  },
+  {
+   "sic": "27",
+   "name": "Electrical equipment",
+   "kg_per_gbp": 0.842774
+  },
+  {
+   "sic": "28",
+   "name": "Machinery and equipment n.e.c.",
+   "kg_per_gbp": 0.511555
+  },
+  {
+   "sic": "29",
+   "name": "Motor vehicles, trailers and semi-trailers",
+   "kg_per_gbp": 0.463458
+  },
+  {
+   "sic": "30.1",
+   "name": "Ships and boats",
+   "kg_per_gbp": 0.282493
+  },
+  {
+   "sic": "30.3",
+   "name": "Air and spacecraft and related machinery",
+   "kg_per_gbp": 0.389223
+  },
+  {
+   "sic": "30OTHER",
+   "name": "Other transport equipment - 30.2/4/9",
+   "kg_per_gbp": 0.360256
+  },
+  {
+   "sic": "31",
+   "name": "Furniture",
+   "kg_per_gbp": 0.49549
+  },
+  {
+   "sic": "32",
+   "name": "Other manufactured goods",
+   "kg_per_gbp": 0.67801
+  },
+  {
+   "sic": "33.15",
+   "name": "Repair and maintenance of ships and boats",
+   "kg_per_gbp": 0.133555
+  },
+  {
+   "sic": "33.16",
+   "name": "Repair and maintenance of aircraft and spacecraft",
+   "kg_per_gbp": 0.093352
+  },
+  {
+   "sic": "33OTHER",
+   "name": "Rest of repair; Installation - 33.11-14/17/19/20",
+   "kg_per_gbp": 0.265701
+  },
+  {
+   "sic": "35.1",
+   "name": "Electricity, transmission and distribution",
+   "kg_per_gbp": 1.176757
+  },
+  {
+   "sic": "35.2-3",
+   "name": "Gas; distribution of gaseous fuels through mains; steam and air conditioning supply",
+   "kg_per_gbp": 1.138414
+  },
+  {
+   "sic": "36",
+   "name": "Natural water; water treatment and supply services",
+   "kg_per_gbp": 0.203288
+  },
+  {
+   "sic": "37",
+   "name": "Sewerage services; sewage sludge",
+   "kg_per_gbp": 0.353127
+  },
+  {
+   "sic": "38",
+   "name": "Waste collection, treatment and disposal services; materials recovery services",
+   "kg_per_gbp": 1.306885
+  },
+  {
+   "sic": "39",
+   "name": "Remediation services and other waste management services",
+   "kg_per_gbp": 0.252942
+  },
+  {
+   "sic": "41.2",
+   "name": "Buildings and building construction works",
+   "kg_per_gbp": 0.231865
+  },
+  {
+   "sic": "42.1-2",
+   "name": "Constructions and construction works for civil engineering",
+   "kg_per_gbp": 0.26547
+  },
+  {
+   "sic": "42.99",
+   "name": "Specialised construction works",
+   "kg_per_gbp": 0.216944
+  },
+  {
+   "sic": "45",
+   "name": "Wholesale and retail trade and repair services of motor vehicles and motorcycles",
+   "kg_per_gbp": 0.267447
+  },
+  {
+   "sic": "46",
+   "name": "Wholesale trade services, except of motor vehicles and motorcycles",
+   "kg_per_gbp": 4.516207
+  },
+  {
+   "sic": "47",
+   "name": "Retail trade services, except of motor vehicles and motorcycles",
+   "kg_per_gbp": 0.271905
+  },
+  {
+   "sic": "49.1-2",
+   "name": "Rail transport services",
+   "kg_per_gbp": 0.4234
+  },
+  {
+   "sic": "49.3-5",
+   "name": "Land transport services and transport services via pipelines, excluding rail transport",
+   "kg_per_gbp": 0.574881
+  },
+  {
+   "sic": "50",
+   "name": "Water transport services",
+   "kg_per_gbp": 0.969026
+  },
+  {
+   "sic": "51",
+   "name": "Air transport services",
+   "kg_per_gbp": 1.468811
+  },
+  {
+   "sic": "52",
+   "name": "Warehousing and support services for transportation",
+   "kg_per_gbp": 0.351246
+  },
+  {
+   "sic": "53",
+   "name": "Postal and courier services",
+   "kg_per_gbp": 0.22399
+  },
+  {
+   "sic": "55",
+   "name": "Accommodation services",
+   "kg_per_gbp": 0.289716
+  },
+  {
+   "sic": "56",
+   "name": "Food and beverage serving services",
+   "kg_per_gbp": 0.259553
+  },
+  {
+   "sic": "58",
+   "name": "Publishing services",
+   "kg_per_gbp": 0.094898
+  },
+  {
+   "sic": "59",
+   "name": "Motion picture, video and TV programme production services, sound recording & music publishing",
+   "kg_per_gbp": 0.132818
+  },
+  {
+   "sic": "60",
+   "name": "Programming and broadcasting services",
+   "kg_per_gbp": 0.216442
+  },
+  {
+   "sic": "61",
+   "name": "Telecommunications services",
+   "kg_per_gbp": 0.094635
+  },
+  {
+   "sic": "62",
+   "name": "Computer programming, consultancy and related services",
+   "kg_per_gbp": 0.099918
+  },
+  {
+   "sic": "63",
+   "name": "Information services",
+   "kg_per_gbp": 0.079877
+  },
+  {
+   "sic": "64",
+   "name": "Financial services, except insurance and pension funding",
+   "kg_per_gbp": 0.08435
+  },
+  {
+   "sic": "65.1-2",
+   "name": "Insurance, reinsurance and pension funding services, except compulsory social security",
+   "kg_per_gbp": 0.061415
+  },
+  {
+   "sic": "65.3",
+   "name": "Pension funding services",
+   "kg_per_gbp": 0.000925
+  },
+  {
+   "sic": "66",
+   "name": "Services auxiliary to financial services and insurance services",
+   "kg_per_gbp": 0.067445
+  },
+  {
+   "sic": "68.12",
+   "name": "Real estate services, excluding on a fee or contract basis and imputed rent",
+   "kg_per_gbp": 0.176763
+  },
+  {
+   "sic": "68.2IMP",
+   "name": "Owner-Occupiers' Housing Services",
+   "kg_per_gbp": 0.026822
+  },
+  {
+   "sic": "68.3",
+   "name": "Real estate services on a fee or contract basis",
+   "kg_per_gbp": 0.082827
+  },
+  {
+   "sic": "69.1",
+   "name": "Legal services",
+   "kg_per_gbp": 0.045924
+  },
+  {
+   "sic": "69.2",
+   "name": "Accounting, bookkeeping and auditing services; tax consulting services",
+   "kg_per_gbp": 0.050227
+  },
+  {
+   "sic": "70",
+   "name": "Services of head offices; management consulting services",
+   "kg_per_gbp": 0.081188
+  },
+  {
+   "sic": "71",
+   "name": "Architectural and engineering services; technical testing and analysis services",
+   "kg_per_gbp": 0.161718
+  },
+  {
+   "sic": "72",
+   "name": "Scientific research and development services",
+   "kg_per_gbp": 0.151877
+  },
+  {
+   "sic": "73",
+   "name": "Advertising and market research services",
+   "kg_per_gbp": 0.105744
+  },
+  {
+   "sic": "74",
+   "name": "Other professional, scientific and technical services",
+   "kg_per_gbp": 0.125908
+  },
+  {
+   "sic": "75",
+   "name": "Veterinary services",
+   "kg_per_gbp": 0.083239
+  },
+  {
+   "sic": "77",
+   "name": "Rental and leasing services",
+   "kg_per_gbp": 0.129773
+  },
+  {
+   "sic": "78",
+   "name": "Employment services",
+   "kg_per_gbp": 0.054772
+  },
+  {
+   "sic": "79",
+   "name": "Travel agency, tour operator and other reservation services and related services",
+   "kg_per_gbp": 0.437811
+  },
+  {
+   "sic": "80",
+   "name": "Security and investigation services",
+   "kg_per_gbp": 0.08944
+  },
+  {
+   "sic": "81",
+   "name": "Services to buildings and landscape",
+   "kg_per_gbp": 0.138079
+  },
+  {
+   "sic": "82",
+   "name": "Office administrative, office support and other business support services",
+   "kg_per_gbp": 0.155789
+  },
+  {
+   "sic": "84",
+   "name": "Public administration and defence services; compulsory social security services",
+   "kg_per_gbp": 0.226379
+  },
+  {
+   "sic": "85",
+   "name": "Education services",
+   "kg_per_gbp": 0.11973
+  },
+  {
+   "sic": "86",
+   "name": "Human health services",
+   "kg_per_gbp": 0.184525
+  },
+  {
+   "sic": "87",
+   "name": "Residential care services",
+   "kg_per_gbp": 0.126032
+  },
+  {
+   "sic": "88",
+   "name": "Social work services without accommodation",
+   "kg_per_gbp": 0.135644
+  },
+  {
+   "sic": "90",
+   "name": "Creative, arts and entertainment services",
+   "kg_per_gbp": 0.296305
+  },
+  {
+   "sic": "91",
+   "name": "Libraries, archives, museums and other cultural services",
+   "kg_per_gbp": 0.254822
+  },
+  {
+   "sic": "92",
+   "name": "Gambling and betting services",
+   "kg_per_gbp": 0.112635
+  },
+  {
+   "sic": "93",
+   "name": "Sports services and amusement and recreation services",
+   "kg_per_gbp": 0.232307
+  },
+  {
+   "sic": "94",
+   "name": "Services furnished by membership organisations",
+   "kg_per_gbp": 0.173722
+  },
+  {
+   "sic": "95",
+   "name": "Repair services of computers and personal and household goods",
+   "kg_per_gbp": 0.101322
+  },
+  {
+   "sic": "96",
+   "name": "Other personal services",
+   "kg_per_gbp": 0.082013
+  },
+  {
+   "sic": "97",
+   "name": "Services of households as employers of domestic personnel",
+   "kg_per_gbp": 0.034955
+  }
+ ]
+}

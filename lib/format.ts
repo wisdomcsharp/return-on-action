@@ -16,13 +16,14 @@ export const memLabel = (m: Feedback): string => {
     case "target": return `Target: −${Math.round(m.cut * 100)}% by ${m.by_year} (base year ${m.base_year})`;
     case "triage": return `${m.status === "track" ? "Tracking" : "Dismissed"}: ${m.label}`;
     case "answer": return `${m.label}: “${m.text.length > 60 ? m.text.slice(0, 60) + "…" : m.text}”`;
+    case "supplier": return `${m.supplier}'s own figure: ${num(m.t, 1)} tCO2e`;
   }
 };
 // One decision per subject: a new answer replaces the old one.
 
 export const sameSubject = (a: Feedback, b: Feedback) =>
   a.type === b.type && (a.type === "reading" ? JSON.stringify(a.key) === JSON.stringify((b as any).key)
-    : a.type === "market" ? a.site === (b as any).site : a.type === "triage" ? a.card === (b as any).card : a.type === "answer" ? a.req === (b as any).req : a.type === "scope3" || a.type === "target");
+    : a.type === "market" ? a.site === (b as any).site : a.type === "triage" ? a.card === (b as any).card : a.type === "answer" ? a.req === (b as any).req : a.type === "supplier" ? a.supplier === (b as any).supplier : a.type === "scope3" || a.type === "target");
 
 // How each kind of figure is shown and typed: percentages as %, pence as p, everything else as is.
 
@@ -44,7 +45,7 @@ export const showUnit = (v: number, unit: string) => {
 
 export const REPORTS_KEY = "roa-reports";
 
-export const VERSION = 15; // bump when the agent's output changes, so saved reports are rebuilt from their files
+export const VERSION = 16; // bump when the agent's output changes, so saved reports are rebuilt from their files
 
 export const MEMORY_KEY = "roa-memory";
 

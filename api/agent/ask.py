@@ -36,6 +36,16 @@ def context(res: Dict[str, Any], files: List[str]) -> Dict[str, Any]:
         "total_tCO2e": {"ref": "ev:t:total", "value": _r(base.get("total_t"), 1), "includes": "Scope 1 and 2"},
         "beyond_electricity_and_gas": [{"ref": c.get("ev") and f"ev:{c['ev']}", "category": k, "scope": c.get("scope"), "tCO2e": _r(c.get("t"), 2),
                                         "sites": c.get("sites"), "files": c.get("files")} for k, c in ((base.get("other") or {}).get("cats") or {}).items()],
+        "suppliers": [{"name": x["name"], "industry": ", ".join(x.get("industries") or []), "spend_gbp": round(x.get("spend") or 0),
+                       "tCO2e": _r(x.get("t"), 2), "basis": "their own figure" if x.get("basis") == "supplier" else "spend-based estimate (Defra multipliers)",
+                       "top_80_percent_of_spend": x.get("top")}
+                      for x in (((res.get("wider") or {}).get("spend") or {}).get("suppliers") or [])[:12]],
+        "workforce": (lambda w: w and {"ref": "ev:people:headcount", "year": w.get("year"), "headcount": w.get("headcount"), "fte": w.get("fte"),
+                                       "gender": w.get("gender"), "contracts": w.get("contract"), "leavers": w.get("leavers"), "turnover": w.get("turnover"),
+                                       "lost_time_injuries": w.get("lost_time"), "days_lost": w.get("days_lost"), "near_misses": w.get("near_misses")})((res.get("wider") or {}).get("workforce")),
+        "out_of_hours_electricity": [{"ref": f"ev:{m['ev']}", "site": m.get("site"), "share_out_of_hours": m.get("ooh_share"), "night_kw": m.get("night_kw"),
+                                      "quietest_nights_kw": m.get("best_night_kw"), "avoidable_kwh_a_year": m.get("avoidable_kwh"), "avoidable_gbp_a_year": m.get("avoidable_gbp")}
+                                     for m in ((res.get("wider") or {}).get("meters") or [])],
         "plan": {"capex_gbp": p.get("capex"), "saving_gbp_a_year": p.get("annual_saving"), "real_cut_t": _r(p.get("tonnes"), 1),
                  "share_of_footprint": _r(p.get("share_of_baseline"), 3), "net_value_gbp": p.get("npv"), "on_paper_cut_t": _r(p.get("market_tonnes"), 1)},
         "actions": [{"ref": f"action:{a['id']}", "name": a["name"], "site": a["site"], "in_plan": a.get("selected"), "capex_gbp": a.get("capex"),
