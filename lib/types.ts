@@ -36,7 +36,7 @@ export type Found = {
   status: "track" | "dismiss" | null; by?: string;
 };
 
-export type Answer = { answer: { text: string; refs: string[] }[]; gaps: string; dropped: number; mode: string };
+export type Answer = { answer: { text: string; refs: string[]; kind?: "point" | "step"; owner?: string }[]; gaps: string; dropped: number; mode: string };
 
 export type ReadingKey = { site: string; month: number; fuel: string };
 // Who made a decision, when, and why: the knowledge that usually leaves with people.

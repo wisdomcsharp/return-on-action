@@ -65,8 +65,12 @@ def refs_in(ctx: Dict[str, Any], decisions: List[Dict]) -> set:
 PROMPT = (
     "You answer questions about one company's energy and carbon report, for its sustainability lead. Use ONLY the report "
     "JSON you are given. Every fact in it has a ref. Reply as JSON: "
-    '{"answer":[{"text":"one sentence","refs":["refs that support it"]}],"gaps":"what the report cannot tell you for this question, or empty"}. '
-    "Rules: two to five sentences, plain English, lead with the answer. Each sentence must cite at least one ref from the report. "
+    '{"answer":[{"text":"one sentence","refs":["refs that support it"],"kind":"point"|"step","owner":"who does it, for steps only, else empty"}],'
+    '"gaps":"what the report cannot tell you for this question, or empty"}. '
+    "Rules: lead with one or two short point sentences that answer the question. Then, if something needs doing, give each thing "
+    "to do as its own step: one short imperative sentence (e.g. \"Agree an emissions target and the year to reach it.\"), with its "
+    "owner taken from the report (a role or team named in it), or empty if the report doesn't say. Up to six steps; no step repeats "
+    "another. Plain English. Each sentence must cite at least one ref from the report. "
     "Only use numbers that appear in the report (round them as they are shown). Never estimate, never use outside figures. "
     "If the report can't answer, say so in gaps and give an empty answer."
 )
@@ -79,7 +83,8 @@ def _clean(out: Any, ctx: Dict[str, Any], decisions: List[Dict]):
     allowed = [float(n.replace(",", "")) for n in _NUMS.findall(json.dumps(ctx) + json.dumps(decisions))]
     known = refs_in(ctx, decisions)
     kept, dropped = [], 0
-    for s in out["answer"][:6]:
+    ctx_text = json.dumps(ctx).lower() + json.dumps(decisions).lower()
+    for s in out["answer"][:9]:
         if not isinstance(s, dict):
             continue
         text = str(s.get("text") or "").strip()
@@ -89,7 +94,11 @@ def _clean(out: Any, ctx: Dict[str, Any], decisions: List[Dict]):
         if not refs or not numbers_ok(text, allowed):
             dropped += 1
             continue
-        kept.append({"text": text, "refs": refs[:4]})
+        step = s.get("kind") == "step"
+        owner = str(s.get("owner") or "").strip() if step else ""
+        if owner and not all(w in ctx_text for w in re.findall(r"[a-z]{4,}", owner.lower())):
+            owner = ""  # an owner the report doesn't name is left blank, not made up
+        kept.append({"text": text, "refs": refs[:4], "kind": "step" if step else "point", **({"owner": owner} if owner else {})})
     return {"answer": kept, "gaps": str(out.get("gaps") or "").strip(), "dropped": dropped}
 
 
@@ -103,19 +112,27 @@ def _rules(q: str, res: Dict[str, Any], files: List[str]) -> Dict[str, Any]:
         real = [a for a in acts if a.get("type") != "tariff"] or acts
         a = max(real, key=lambda x: x.get("npv") or 0)
         pb = f", paying back in {a['payback_years']} years" if a.get("payback_years") else ""
-        out.append({"text": f"Start with {a['name']} at {a['site']}: £{a['capex']:,} to install, saving £{a['annual_saving']:,} a year{pb}.", "refs": [f"action:{a['id']}"]})
+        out.append({"text": f"{a['name']} at {a['site']} gives the most value: £{a['capex']:,} to install, saving £{a['annual_saving']:,} a year{pb}.", "refs": [f"action:{a['id']}"]})
+        out += [{"text": x["step"].rstrip(".") + ".", "refs": [f"action:{a['id']}"], "kind": "step", **({"owner": x["owner"]} if x.get("owner") else {})}
+                for x in (a.get("next_steps") or [])[:4]]
     elif re.search(r"biggest|most|largest|worst|emit", q) and res.get("sites"):
         tot = {s["name"]: sum((base.get("sites", {}).get(s["name"], {}).get(f) or {}).get("t") or 0 for f in ("electricity", "gas")) for s in res["sites"]}
         top = max(tot, key=tot.get)
         out.append({"text": f"{top} emits the most: {tot[top]:,.0f} of {base.get('total_t', 0):,.0f} tCO2e a year.", "refs": [f"ev:t:{top}:electricity", "ev:t:total"]})
     elif re.search(r"estimat|missing|gap|confiden|trust|quality", q):
         bad = [(i, x) for i, x in enumerate(res.get("issues") or []) if x.get("level") in ("estimated", "missing", "filled")]
-        out = [{"text": x["text"], "refs": [f"issue:{i}"]} for i, x in bad[:5]] or [{"text": "No readings were estimated or filled in.", "refs": ["ev:t:total"]}]
+        out = ([{"text": f"{len(bad)} reading{'s are' if len(bad) != 1 else ' is'} estimated, filled in or missing.", "refs": [f"issue:{i}" for i, _ in bad[:4]]}]
+               + [{"text": f"Confirm: {x['text']}", "refs": [f"issue:{i}"], "kind": "step", **({"owner": x["ask"]["to"]} if (x.get("ask") or {}).get("to") else {})}
+                  for i, x in bad[:6]]) if bad else [{"text": "No readings were estimated or filled in.", "refs": ["ev:t:total"]}]
     elif re.search(r"left out|exclud|not (?:in|count)|beyond|water|waste|fleet|scope 3|refrigerant|else", q):
-        out = [{"text": f"{c['title']}.", "refs": [f"found:{c['id']}"]} for c in (res.get("found") or [])[:5]] or \
+        fc = (res.get("found") or [])[:6]
+        out = ([{"text": f"{len(fc)} item{'s' if len(fc) != 1 else ''} beyond electricity and gas: {'; '.join(c['title'] for c in fc)}.", "refs": [f"found:{c['id']}" for c in fc[:4]]}]
+               + [{"text": c["next_step"], "refs": [f"found:{c['id']}"], "kind": "step", **({"owner": c["owner"]} if c.get("owner") else {})}
+                  for c in fc if c.get("next_step") and not c.get("counted_t")]) if fc else \
               [{"text": "Nothing beyond electricity and gas was in these files, so nothing was left out.", "refs": [f"file:{f}" for f in files[:3]]}]
     elif re.search(r"cost|invest|budget|spend|sav|pay", q):
         out.append({"text": f"The plan costs £{p.get('capex', 0):,} and saves £{p.get('annual_saving', 0):,} a year, for £{p.get('npv', 0):,} of net value.", "refs": ["ev:t:total"] + [f"action:{a['id']}" for a in acts[:3]]})
+    out = [{"kind": "point", **x} for x in out]  # every sentence says whether it's a point or a step, as the AI answers do
     return {"answer": out, "gaps": "" if out else "With the AI off I can answer: where to start, which site emits most, what's estimated, what the plan costs, and what was left out.",
             "dropped": 0, "mode": "rules"}
 

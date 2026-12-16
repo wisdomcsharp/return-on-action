@@ -43,3 +43,17 @@ def test_a_sentence_with_a_number_not_in_the_report_is_removed(report):
                        {"text": f"The total is {report['baseline']['total_t']:,.0f} tCO2e.", "refs": ["ev:t:total"]}], "gaps": ""}
     c = _clean(fake, context(report, list(sample_files())), [])
     assert c["dropped"] == 2 and len(c["answer"]) == 1
+
+
+def test_things_to_do_come_back_as_steps_with_owners(report):
+    a = ask("What's estimated?", report, list(sample_files()))
+    steps = [x for x in a["answer"] if x.get("kind") == "step"]
+    assert a["answer"][0]["kind"] != "step", "the answer leads with what's true, then what to do"
+    assert steps and all(x.get("owner") for x in steps)
+
+
+def test_an_owner_the_report_doesnt_name_is_left_blank(report):
+    fake = {"answer": [{"text": "Set a target.", "refs": ["fw:targets"], "kind": "step", "owner": "Chief Sustainability Wizard"},
+                       {"text": "Confirm the scenario work.", "refs": ["fw:scenario"], "kind": "step", "owner": "Finance Director"}], "gaps": ""}
+    c = _clean(fake, context(report, list(sample_files())), [])
+    assert "owner" not in c["answer"][0] and c["answer"][1]["owner"] == "Finance Director"

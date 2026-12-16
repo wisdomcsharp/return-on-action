@@ -41,6 +41,11 @@ export function AskBox({ report, memory, openRef, refLabel }: { report: Report; 
     } catch (e: any) { setErr(e.message || String(e)); }
     finally { setBusy(false); }
   };
+  // Citation numbers run through the whole answer, points and steps alike.
+  const cites = (i: number) => a!.answer[i].refs.map((r, k) => {
+    const n = a!.answer.slice(0, i).reduce((t, x) => t + x.refs.length, 0) + k + 1;
+    return <button key={r} className="cite" title={refLabel(r)} onClick={() => openRef(r)}>{n}</button>;
+  });
   return (
     <section className="askbox no-print">
       <form className="ask-in" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
@@ -54,11 +59,15 @@ export function AskBox({ report, memory, openRef, refLabel }: { report: Report; 
       {a && !busy && (
         <div className="ask-ans">
           <div className="aa-q"><b>{a.q}</b><button className="link" onClick={() => { setA(null); setQ(""); }}>Clear</button></div>
-          {a.answer.length > 0 && <p>{a.answer.map((s, i) => (
-            <span key={i}>{s.text}{s.refs.map((r) => {
-              const n = a.answer.slice(0, i).reduce((t, x) => t + x.refs.length, 0) + s.refs.indexOf(r) + 1;
-              return <button key={r} className="cite" title={refLabel(r)} onClick={() => openRef(r)}>{n}</button>;
-            })} </span>))}</p>}
+          {a.answer.some((s) => s.kind !== "step") && <p>{a.answer.map((s, i) => s.kind === "step" ? null : (
+            <span key={i}>{s.text}{cites(i)} </span>))}</p>}
+          {a.answer.some((s) => s.kind === "step") && (
+            <div className="aa-steps">
+              <h4>What to do</h4>
+              <ul>{a.answer.map((s, i) => s.kind !== "step" ? null : (
+                <li key={i}>{s.owner && <b className="aa-owner">{s.owner}</b>}<span>{s.text}{cites(i)}</span></li>))}</ul>
+            </div>
+          )}
           {a.gaps && <div className="aa-gap"><b>Not in the data:</b> {a.gaps}</div>}
           <small className="aa-mode">{a.mode === "ai" ? "AI answer, checked: every sentence cites the report, and any figure not in the data is removed." : "Rules answer (AI off)."}
             {a.dropped > 0 && ` ${a.dropped} sentence${a.dropped > 1 ? "s were" : " was"} removed because ${a.dropped > 1 ? "they" : "it"} used a figure or source not in the report.`}</small>

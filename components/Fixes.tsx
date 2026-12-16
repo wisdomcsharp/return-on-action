@@ -139,8 +139,8 @@ export function FixTarget({ period, memory, busy, onDecide }: { period: string; 
       <p className="muted-p">A target lets the report show progress. This report’s year is used as the base year, so the target is measured from its total.</p>
       <div className="fix-grid">
         <label className="fix-field">Base year<input value={baseYear} disabled /></label>
-        <label className="fix-field">Cut emissions by<span className="unit-input"><input inputMode="decimal" placeholder="e.g. 40" value={cut} onChange={(e) => setCut(e.target.value)} /><i>%</i></span></label>
-        <label className="fix-field">By the year<input inputMode="numeric" placeholder="e.g. 2030" value={by} onChange={(e) => setBy(e.target.value)} /></label>
+        <label className="fix-field">Cut emissions by<span className="unit-input"><input inputMode="decimal" placeholder="40" value={cut} onChange={(e) => setCut(e.target.value)} /><i>%</i></span></label>
+        <label className="fix-field">By the year<input inputMode="numeric" placeholder="2030" value={by} onChange={(e) => setBy(e.target.value)} /></label>
       </div>
       <label className="fix-field">Where it comes from (optional)<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. agreed by the board, March 2026" /></label>
       <button className="btn primary" disabled={busy || !ok} onClick={() => onDecide([{ type: "target", base_year: baseYear, cut: Number(cut) / 100, by_year: Number(by), ...(reason.trim() ? { reason: reason.trim() } : {}) }])}>Set target</button>
