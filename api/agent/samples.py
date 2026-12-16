@@ -111,6 +111,31 @@ def generate(seed: int) -> Dict:
     rows.append(dup)
     rng.shuffle(rows)
 
+    # Beyond energy: quarterly water bills (one site sometimes leaking), and now and then heating oil at a warehouse.
+    # These aren't counted in the figures; they show up under "Also found" with their source and an owner.
+    if rng.random() < 0.85:
+        leak = rng.choice(sites) if rng.random() < 0.5 else None
+        for s in sites:
+            if rng.random() < 0.75 or s is leak:
+                for q in (3, 6, 9, 12):
+                    m3 = s["area"] * rng.uniform(0.09, 0.15) * (rng.uniform(3, 4.5) if s is leak else 1)
+                    rows.append([rng.choice(_variants(s["name"])), f"{SHORT[q-1]}-{year % 100}", "Water", f"{m3:.0f}", "m3", f"{m3 * rng.uniform(2.0, 2.6):.2f}", ""])
+    sheds = [s for s in sites if s["type"] == "Warehouse"]
+    if sheds and rng.random() < 0.35:
+        s = rng.choice(sheds)
+        for m in (1, 11):
+            litres = rng.randrange(2000, 5000, 100)
+            rows.append([s["name"], f"{SHORT[m-1]}-{year % 100}", "Heating oil", str(litres), "litres", f"{litres * rng.uniform(0.6, 0.75):.2f}", "Delivery"])
+    rng.shuffle(rows)
+    towns = [s["town"] for s in sites]
+    extras = rng.sample([
+        f"The air-con at {rng.choice(towns)} needed re-gassing again this summer, second time this year.",
+        f"The vans at {rng.choice(towns)} are due for renewal next spring - the fleet manager wants to know if EVs are worth it.",
+        f"Our waste contractor at {rng.choice(towns)} has offered to report tonnage by stream if we ask.",
+        "The packaging supplier has asked whether we have a plastics policy, for their next tender.",
+        "Travel spend went up this year, mostly flights to see the Dublin client.",
+    ], 2)
+
     files = {
         "sites.csv": _csv(["Site", "Type", "Floor area (m2)", "Heating", "Lighting", "Tenure", "Usable roof (m2)", "Notes"],
                           [[s["name"], s["type"], s["area"], s["heating"], s["lighting"], s["tenure"], s["roof"], s["notes"]] for s in sites]),
@@ -128,5 +153,7 @@ def generate(seed: int) -> Dict:
             f"Hi,\n\nThe {es['town']} gas bills for {MONTH_NAMES[m1-1]} and {MONTH_NAMES[m2-1]} never reached the shared drive - "
             f"the supplier changed portals. From the meter photos: {MONTH_NAMES[m1-1]} was {k1:,.0f} kWh and "
             f"{MONTH_NAMES[m2-1]} came in at about {k2:,.0f} kWh (that one's rough, the photo was blurry).\n\n"
-            f"Also, at {es['town']} {extra}\n\nThanks,\nFacilities\n")
+            f"Also, at {es['town']} {extra}\n\n" + "\n".join(extras) + "\n\nThanks,\nFacilities\n")
+    else:
+        files["facilities_email.txt"] = "From: Facilities Manager\nTo: Sustainability Lead\nSubject: Odds and ends\n\nHi,\n\n" + "\n".join(extras) + "\n\nThanks,\nFacilities\n"
     return {"name": f"Sample company #{seed % 10000:04d} · {len(sites)} UK sites", "files": files}

@@ -124,6 +124,8 @@ def _ok(y: int, m: int) -> Optional[Tuple[int, int]]:
 
 def parse_fuel(raw: str) -> Optional[str]:
     s = raw.strip().lower()
+    if re.search(r"gas oil|lpg|petroleum gas|propane|butane", s):
+        return None  # other fuels, not mains gas: they are listed under "Also found", never counted as natural gas
     if s.startswith("elec"):
         return "electricity"
     if "gas" in s:
@@ -185,7 +187,7 @@ def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv", fallbac
             what = "water isn't energy" if "water" in stated.lower() else f"“{stated}” isn't covered yet (electricity and gas only)"
             if not any(x.get("fuelnote") == (file, stated.lower()) for x in issues):
                 issues.append({"level": "error", "fuelnote": (file, stated.lower()), "source": src,
-                               "text": f"{file}: rows for {stated} skipped; {what}"})
+                               "text": f"{file}: rows for {stated} left out of the energy figures; {what}. They're listed under Also found"})
             continue
         if not fuel:
             hint = f"{unit} {file}".lower()
@@ -269,7 +271,10 @@ def unit_prices(records) -> Dict[str, float]:
 def extract_readings_offline(text: str, sites: List[str], file: str):
     """Rules-based fallback for pulling meter readings out of prose, used when no AI key is set."""
     out = []
-    site = next((s for s in sites if s.split()[0].lower() in text.lower() and "gas" in text.lower()), None)
+    # Whose readings: the site named in the same line, else in the subject, else the first one the text mentions.
+    named = lambda t: next((s for s in sites if s.split()[0].lower() in t.lower()), None)
+    subject = next((l for l in text.splitlines() if l.lower().startswith("subject:")), "")
+    default = named(subject) or (named(text) if "gas" in text.lower() else None)
     pattern = (r"(January|February|March|April|May|June|July|August|September|October|November|December"
                r"|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b[^.\d]{0,40}?([\d,]{3,})\s*kWh")
     for i, line in enumerate(text.splitlines(), start=1):
@@ -280,7 +285,7 @@ def extract_readings_offline(text: str, sites: List[str], file: str):
             # Hedging words only count for the clause about this reading, up to the next one.
             clause = line[m.start(): matches[j + 1].start() if j + 1 < len(matches) else len(line)]
             rough = bool(re.search(r"about|rough|approx|blurry|estimate", clause, re.I))
-            out.append({"site": site, "month": month, "fuel": "gas", "kwh": kwh,
+            out.append({"site": named(line) or default, "month": month, "fuel": "gas", "kwh": kwh,
                         "confidence": 0.6 if rough else 0.85,
                         "quote": re.sub(r"\s+and\s*$", "", clause).strip(" ,"),
                         "source": {"file": file, "row": i, "raw": line.strip()}})

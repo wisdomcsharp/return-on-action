@@ -37,6 +37,7 @@ class State(TypedDict, total=False):
     trace: List[Dict[str, Any]]
     learned: List[str]
     disclosure: Dict[str, Any]
+    found: List[Dict[str, Any]]
 
 
 def _ev(state: State, id: str, label: str, value, unit: str, formula: str = "", inputs=None, sources=None, confidence=1.0):
@@ -677,10 +678,26 @@ def disclose(state: State) -> State:
     return state
 
 
+def uncover_node(state: State) -> State:
+    """Also found: data and notes beyond electricity and gas, as items to triage (see uncover.py)."""
+    from .uncover import uncover
+    cards, mode = uncover(state["files"], state["sites"], state["actions"], state.get("feedback") or [])
+    # Scope 1 fuel the footprint doesn't count yet makes the disclosure incomplete: say so where it matters.
+    s1 = [c for c in cards if c["scope"] == "Scope 1" and c["status"] != "dismiss"]
+    for sec in (state.get("disclosure") or {}).get("sections", []):
+        if sec["id"] == "scope1" and s1:
+            sec["gaps"] = (sec.get("gaps") or []) + [{"text": f"Not counted yet: {c['title']} (from {c['source']['file']}; see Also found)", "source": c["source"]} for c in s1]
+    state["found"] = cards
+    n = len(cards)
+    _trace(state, "uncover", f"{n} item{'s' if n != 1 else ''} beyond electricity and gas, each with its source and an owner" if n
+           else "Nothing beyond electricity and gas in these files", mode)
+    return state
+
+
 def build():
     g = StateGraph(State)
     for name, fn in [("ingest", ingest), ("footprint", footprint), ("recommend", recommend),
-                     ("simulate", simulate_node), ("brief", brief), ("disclose", disclose)]:
+                     ("simulate", simulate_node), ("brief", brief), ("disclose", disclose), ("uncover", uncover_node)]:
         g.add_node(name, fn)
     g.add_edge(START, "ingest")
     g.add_edge("ingest", "footprint")
@@ -688,7 +705,8 @@ def build():
     g.add_edge("recommend", "simulate")
     g.add_edge("simulate", "brief")
     g.add_edge("brief", "disclose")
-    g.add_edge("disclose", END)
+    g.add_edge("disclose", "uncover")
+    g.add_edge("uncover", END)
     return g.compile()
 
 
@@ -699,4 +717,4 @@ def run(files: Dict[str, str], feedback=None, assumptions=None) -> Dict:
     state = GRAPH.invoke({"files": files, "feedback": feedback or [], "assumptions": assumptions or {},
                           "evidence": {}, "trace": [], "learned": []})
     return {k: state[k] for k in ("sites", "issues", "baseline", "actions", "scenario", "brief", "evidence", "library",
-                                  "trace", "learned", "assumptions", "disclosure")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}
+                                  "trace", "learned", "assumptions", "disclosure", "found")} | {"ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}

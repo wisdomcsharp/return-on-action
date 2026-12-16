@@ -13,6 +13,8 @@ It answers three questions: **what should we do next, what is the impact, and wh
 3. **Recommends actions.** LED, heat pumps, solar, heating controls and more, based on each site's facts.
 4. **Prices the plan.** Payback, net value and the best set of actions within a budget. Change any assumption and it re-plans instantly.
 5. **Writes the reports.** A one-page board case, and a disclosure draft with a checklist of what to confirm before publishing.
+6. **Finds what's beyond energy.** Water bills, fleet fuel, heating oil, refrigerant top-ups, waste records, supplier and travel notes aren't dropped or guessed at. Each becomes an item to triage, with its source, an owner and a drafted message. It connects data too: water bills joined to floor areas show which site may have a leak. Scope 1 items not yet counted are flagged in the disclosure.
+7. **Answers questions.** Ask anything about a report. Answers come only from its data: every sentence cites its evidence, a sentence using a figure that isn't in the report is removed, and what the data can't answer is said.
 
 Click any number to see how it was calculated and the file and row it came from.
 
@@ -58,7 +60,7 @@ Open `http://localhost:3000`. Optional settings go in a `.env.local` file (see `
 npm run eval
 ```
 
-46 checks covering data cleaning, the footprint, plan quality, the disclosure, and that every number in the reports comes from the data.
+81 checks covering data cleaning, the footprint, plan quality, the disclosure, items beyond energy, answers to questions, and that every number in the reports comes from the data.
 
 ---
 

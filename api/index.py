@@ -163,6 +163,18 @@ def analyse(body: dict = Body(default={})):
                                                     "Try removing the last file you added; if that fixes it, send us that file.")
 
 
+@app.post("/api/ask")
+def ask_endpoint(body: dict = Body(...)):
+    """A question about one report, answered from its own data with references (see agent/ask.py)."""
+    from agent.ask import ask
+    try:
+        return ask(body.get("question", ""), body.get("result") or {}, body.get("files") or [], body.get("decisions") or [])
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=422, detail=f"Couldn't answer that just now ({type(e).__name__}). Try rephrasing it.")
+
+
 @app.post("/api/simulate")
 def resimulate(body: dict = Body(...)):
     """Fast path for the sliders: re-price the same actions under new assumptions (no AI call)."""

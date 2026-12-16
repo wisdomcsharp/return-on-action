@@ -23,7 +23,15 @@ type Feedback =
   | ({ type: "reading"; key: ReadingKey; kwh?: number; label: string } & Stamp)
   | ({ type: "market"; site: string; kg_per_kwh: number; label: string } & Stamp)
   | ({ type: "scope3" } & Stamp)
-  | ({ type: "target"; base_year: number; cut: number; by_year: number } & Stamp);
+  | ({ type: "target"; base_year: number; cut: number; by_year: number } & Stamp)
+  | ({ type: "triage"; card: string; status: "track" | "dismiss"; label: string } & Stamp);
+// Something found beyond electricity and gas: kept with its source and an owner, for someone to triage.
+type Found = {
+  id: string; category: string; scope: string; title: string; detail: string; why: string; sites: string[]; owner: string;
+  next_step: string; source: Source; quote: string; draft: { to: string; text: string } | null; origin: string; mode: string;
+  status: "track" | "dismiss" | null; by?: string;
+};
+type Answer = { answer: { text: string; refs: string[] }[]; gaps: string; dropped: number; mode: string };
 type ReadingKey = { site: string; month: number; fuel: string };
 // Who made a decision, when, and why: the knowledge that usually leaves with people.
 type Stamp = { reason?: string; by?: string; at?: string };
@@ -36,12 +44,13 @@ const memLabel = (m: Feedback): string => {
     case "market": return `${m.site} electricity: ${m.label}`;
     case "scope3": return "Scope 3 left out of the disclosure";
     case "target": return `Target: −${Math.round(m.cut * 100)}% by ${m.by_year} (base year ${m.base_year})`;
+    case "triage": return `${m.status === "track" ? "Tracking" : "Dismissed"}: ${m.label}`;
   }
 };
 // One decision per subject: a new answer replaces the old one.
 const sameSubject = (a: Feedback, b: Feedback) =>
   a.type === b.type && (a.type === "reading" ? JSON.stringify(a.key) === JSON.stringify((b as any).key)
-    : a.type === "market" ? a.site === (b as any).site : a.type === "scope3" || a.type === "target");
+    : a.type === "market" ? a.site === (b as any).site : a.type === "triage" ? a.card === (b as any).card : a.type === "scope3" || a.type === "target");
 
 // How each kind of figure is shown and typed: percentages as %, pence as p, everything else as is.
 const UNITS: Record<string, { scale: number; pre?: string; post: string; dp: number }> = {
@@ -62,6 +71,7 @@ type Result = {
   sites: any[]; issues: Issue[]; disclosure: Disclosure; baseline: any; actions: any[]; library: Record<string, any>;
   scenario: { actions: Action[]; portfolio: any }; brief: any; evidence: Record<string, Evidence>;
   trace: { node: string; summary: string; mode: string }[]; learned: string[]; assumptions: any; ai: boolean; model: string | null;
+  found?: Found[];
 };
 type Issue = {
   level: string; text: string; source: Source; ask?: { to: string; text: string };
@@ -80,12 +90,12 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 11; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 13; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
 const MONTHS = "JFMAMJJASOND".split("");
-const STEP_NAMES: Record<string, string> = { ingest: "Read and clean", footprint: "Footprint", recommend: "Find actions", simulate: "Price the plan", brief: "Write the brief", disclose: "Draft the disclosure" };
+const STEP_NAMES: Record<string, string> = { ingest: "Read and clean", footprint: "Footprint", recommend: "Find actions", simulate: "Price the plan", brief: "Write the brief", disclose: "Draft the disclosure", uncover: "Also found" };
 const NAME_KEY = "roa-name";
 const STEPS = ["Reading your files", "Fixing messy data", "Working out the footprint", "Finding actions that pay back", "Writing the board report", "Drafting the disclosure"];
 const gbp = (n: number) => (n < 0 ? "−£" : "£") + Math.abs(Math.round(n)).toLocaleString("en-GB");
@@ -196,8 +206,10 @@ export default function App() {
       // Older reports: re-run the agent on their own files with today's defaults and wording; names and dates stay.
       Promise.all(saved.map(async (r) => {
         if (r.v === VERSION) return r;
-        const result: Result = await post("/api/analyse", { files: r.files, feedback: mem });
-        return { ...r, v: VERSION, result, assume: result.assumptions, pins: { include: [], exclude: [] } };
+        // The built-in sample takes today's sample files, so it always shows what the agent can do now.
+        const files = r.id === "sample" ? (await (await fetch("/api/sample")).json()).files : r.files;
+        const result: Result = await post("/api/analyse", { files, feedback: mem });
+        return { ...r, v: VERSION, files, result, assume: result.assumptions, pins: { include: [], exclude: [] } };
       })).then(save).catch((e) => { setReports(saved); setError(`Couldn’t refresh older reports: ${e.message || e}`); });
     }
     else {
@@ -437,7 +449,7 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
 
 /* ───────────────────────── One report ───────────────────────── */
 
-type View = "data" | "plan" | "report";
+type View = "data" | "plan" | "report" | "found";
 
 function ReportView({ report, meta, memory, remember, onChange }: { report: Report; meta: Meta | null; memory: Feedback[]; remember: (m: Feedback[]) => void; onChange: (r: Report) => void }) {
   const [view, setView] = useState<View>("plan");
@@ -511,7 +523,35 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
     onChange({ ...latest.current, result: { ...latest.current.result, brief: r.brief } }); setBusy(false);
   };
 
+  // A reference from Ask: open whatever it points at, in the same drawer as every other number.
+  const openRef = (ref: string) => {
+    const [kind, ...rest] = ref.split(":"); const id = rest.join(":");
+    if (kind === "ev") setOpen({ ev: id });
+    else if (kind === "action") { const a = result.scenario.actions.find((x) => x.id === id); if (a) setOpen({ ev: a.ev }); }
+    else if (kind === "issue") { const i = result.issues[Number(id)]; if (i) setOpen({ source: i.source, title: i.text }); }
+    else if (kind === "found") { const c = found.find((x) => x.id === id); if (c) setOpen({ source: c.source, title: c.title }); }
+    else if (kind === "file") setOpen({ source: { file: id, raw: report.files[id] }, title: "The file exactly as uploaded" });
+    else if (kind === "decision") setShowDecisions(true);
+  };
+  const refLabel = (ref: string) => {
+    const [kind, ...rest] = ref.split(":"); const id = rest.join(":");
+    if (kind === "ev") return ev[id]?.label || id;
+    if (kind === "action") { const a = result.scenario.actions.find((x) => x.id === id); return a ? `${a.name} at ${a.site}` : id; }
+    if (kind === "issue") return result.issues[Number(id)]?.text || "A data fix";
+    if (kind === "found") return found.find((x) => x.id === id)?.title || "Also found";
+    if (kind === "decision") return "A recorded decision";
+    return id;
+  };
+  // Triage is a decision like any other (who, when, why), but it needs no re-run: only the card changes.
+  const triage = (c: Found, status: "track" | "dismiss" | null) => {
+    const rest = memory.filter((m) => !(m.type === "triage" && m.card === c.id));
+    remember(status ? [...rest, { type: "triage", card: c.id, status, label: c.title, at: new Date().toISOString(), ...(who.trim() ? { by: who.trim() } : {}) }] : rest);
+    onChange({ ...latest.current, result: { ...latest.current.result, found: (latest.current.result.found || []).map((x) => x.id === c.id ? { ...x, status, by: status ? who.trim() || undefined : undefined } : x) } });
+  };
+
   const ev = result.evidence;
+  const found = result.found || [];
+  const toTriage = found.filter((c) => !c.status).length;
   const p = result.scenario.portfolio;
   const siteColour = (name: string) => SITE_COLOURS[result.sites.findIndex((s) => s.name === name) % SITE_COLOURS.length];
   const after = result.baseline.total_t - p.tonnes;
@@ -545,7 +585,22 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
         <Step id="data" n={1} title="Your data" sub={`${Object.keys(report.files).length} files · ${fixes} fixes`} active={view === "data"} onClick={() => setView("data")} />
         <Step id="plan" n={2} title="Best plan" sub={`${p.ids.length} actions · ${gbpk(p.capex)}`} active={view === "plan"} onClick={() => setView("plan")} />
         <Step id="report" n={3} title="Reports" sub="Board case · Disclosure" active={view === "report"} onClick={() => setView("report")} />
+        <Step id="found" n={4} title="Also found" sub={found.length ? `${toTriage} of ${found.length} to triage` : "Nothing beyond energy"} active={view === "found"} onClick={() => setView("found")} />
       </nav>
+
+      <AskBox report={report} memory={memory} openRef={openRef} refLabel={refLabel} />
+
+      {view === "found" && (
+        <section className="card">
+          <h3 className="h">Also found <small>beyond electricity and gas · not counted in the figures above</small></h3>
+          {found.length === 0 ? (
+            <div className="hint">Nothing beyond electricity and gas in these files. Add water bills, fuel cards, waste records, travel exports or supplier emails under <button className="link" onClick={() => setView("data")}>Your data</button> and they’ll show up here, each with where it came from and who should own it.</div>
+          ) : <div className="hint-row">Each item keeps its source and a suggested owner. Track it or dismiss it; the decision is recorded with who and when.</div>}
+          <div className="found-list">
+            {found.map((c) => <FoundCard key={c.id} c={c} onSource={() => setOpen({ source: c.source, title: c.title })} onTriage={(st) => triage(c, st)} />)}
+          </div>
+        </section>
+      )}
 
       {view === "plan" && (
         <section className="card">
@@ -1280,5 +1335,84 @@ function Drawer({ open, ev, onOpen, onClose }: { open: { ev?: string; source?: S
         ) : null}
       </aside>
     </>
+  );
+}
+
+/* ───────────────────────── Ask and Also found ───────────────────────── */
+
+const SUGGEST = ["Where should we start, and why?", "Which site should we worry about most, across everything?", "What’s still estimated, and who can confirm it?", "What did we leave out of the figures?"];
+
+function AskBox({ report, memory, openRef, refLabel }: { report: Report; memory: Feedback[]; openRef: (r: string) => void; refLabel: (r: string) => string }) {
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [a, setA] = useState<(Answer & { q: string }) | null>(null);
+  const [err, setErr] = useState("");
+  const ask = async (question: string) => {
+    if (!question.trim() || busy) return;
+    setQ(question); setBusy(true); setErr("");
+    try {
+      const r: Answer = await post("/api/ask", { question, result: report.result, files: Object.keys(report.files), decisions: memory });
+      setA({ ...r, q: question });
+    } catch (e: any) { setErr(e.message || String(e)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="askbox no-print">
+      <form className="ask-in" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
+        <span className="ask-icon" aria-hidden>?</span>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask anything about this report: answers come only from its data, with sources" aria-label="Ask a question about this report" />
+        <button className="btn small primary" disabled={busy || !q.trim()}>{busy ? "Thinking…" : "Ask"}</button>
+      </form>
+      {!a && !busy && <div className="ask-sugg">{SUGGEST.map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>}
+      {busy && <div className="hint reading"><span className="spin" />Reading the report…</div>}
+      {err && <div className="alert">{err}</div>}
+      {a && !busy && (
+        <div className="ask-ans">
+          <div className="aa-q"><b>{a.q}</b><button className="link" onClick={() => { setA(null); setQ(""); }}>Clear</button></div>
+          {a.answer.length > 0 && <p>{a.answer.map((s, i) => (
+            <span key={i}>{s.text}{s.refs.map((r) => {
+              const n = a.answer.slice(0, i).reduce((t, x) => t + x.refs.length, 0) + s.refs.indexOf(r) + 1;
+              return <button key={r} className="cite" title={refLabel(r)} onClick={() => openRef(r)}>{n}</button>;
+            })} </span>))}</p>}
+          {a.gaps && <div className="aa-gap"><b>Not in the data:</b> {a.gaps}</div>}
+          <small className="aa-mode">{a.mode === "ai" ? "AI answer, checked: every sentence cites the report, and any figure not in the data is removed." : "Rules answer (AI off)."}
+            {a.dropped > 0 && ` ${a.dropped} sentence${a.dropped > 1 ? "s were" : " was"} removed because ${a.dropped > 1 ? "they" : "it"} used a figure or source not in the report.`}</small>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FoundCard({ c, onSource, onTriage }: { c: Found; onSource: () => void; onTriage: (s: "track" | "dismiss" | null) => void }) {
+  const [draft, setDraft] = useState(false);
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className={`found ${c.status || ""}`}>
+      <div className="fd-main">
+        <div className="fd-tags"><span className={`tag cat-${c.category.split(" ")[0].toLowerCase()}`}>{c.category}</span><span className="tag scope">{c.scope}</span>
+          {c.sites.map((s) => <span key={s} className="tag site">{s}</span>)}{c.mode === "ai" && <span className="tag ai">AI · quote checked</span>}</div>
+        <b className="fd-title">{c.title}</b>
+        <p>{c.detail}</p>
+        <small className="fd-why">{c.why}</small>
+        {c.next_step && <div className="fd-next"><b>Next step</b> {c.next_step}</div>}
+        {draft && c.draft && (
+          <div className="ask-box">
+            <div className="ask-to">To: <b>{c.draft.to}</b></div>
+            <p>{c.draft.text}</p>
+            <button className="btn small" onClick={() => { navigator.clipboard?.writeText(c.draft!.text); setCopied(true); }}>{copied ? "Copied ✓" : "Copy message"}</button>
+          </div>
+        )}
+      </div>
+      <div className="fd-side">
+        <span>For: <b>{c.owner}</b></span>
+        <button className="link" onClick={onSource}>From: {c.source.file}{c.source.row ? ` · row ${c.source.row}` : ""}</button>
+        {c.draft && <button className="btn small" onClick={() => setDraft(!draft)}>{draft ? "Hide message" : "Draft message"}</button>}
+        {c.status ? (
+          <span className="fd-status">{c.status === "track" ? "Tracking" : "Dismissed"}{c.by ? ` · ${c.by}` : ""} <button className="link" onClick={() => onTriage(null)}>Undo</button></span>
+        ) : (
+          <span className="fd-btns"><button className="btn small primary" onClick={() => onTriage("track")}>Track</button><button className="btn small" onClick={() => onTriage("dismiss")}>Dismiss</button></span>
+        )}
+      </div>
+    </div>
   );
 }

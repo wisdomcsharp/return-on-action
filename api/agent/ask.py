@@ -1,0 +1,132 @@
+"""Ask: questions about one report, answered only from that report's data, with every sentence citing its evidence.
+
+The AI gets a compact copy of the report (sites, footprint, fixes, actions, decisions, Also found) where each fact
+has a reference. It must cite references for every sentence; a sentence citing nothing real, or using a number
+that isn't in the report, is dropped and the reader is told. What the data can't answer is said, not guessed.
+With the AI off, a handful of common questions are answered by rules.
+"""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Dict, List, Optional
+
+from . import llm
+
+_NUMS = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+
+
+def _r(x, d=0):
+    return round(x, d) if isinstance(x, (int, float)) else x
+
+
+def context(res: Dict[str, Any], files: List[str]) -> Dict[str, Any]:
+    """The report as facts with references: ev:<id>, action:<id>, issue:<n>, found:<id>, file:<name>, decision:<n>."""
+    base = res.get("baseline") or {}
+    acts = (res.get("scenario") or {}).get("actions") or res.get("actions") or []
+    p = (res.get("scenario") or {}).get("portfolio") or {}
+    ev = res.get("evidence") or {}
+    return {
+        "files": [f"file:{f}" for f in files],
+        "sites": [{"ref": f"ev:t:{s['name']}:electricity", "name": s["name"], "type": s.get("type"), "floor_area_m2": s.get("area"),
+                   "heating": s.get("heating"), "lighting": s.get("lighting"), "tenure": s.get("tenure"), "roof_m2": s.get("roof"),
+                   "notes": s.get("notes"),
+                   "tCO2e": {f: _r((base.get("sites", {}).get(s["name"], {}).get(f) or {}).get("t"), 1) for f in ("electricity", "gas")}}
+                  for s in res.get("sites") or []],
+        "total_tCO2e": {"ref": "ev:t:total", "value": _r(base.get("total_t"), 1)},
+        "plan": {"capex_gbp": p.get("capex"), "saving_gbp_a_year": p.get("annual_saving"), "real_cut_t": _r(p.get("tonnes"), 1),
+                 "share_of_footprint": _r(p.get("share_of_baseline"), 3), "net_value_gbp": p.get("npv"), "on_paper_cut_t": _r(p.get("market_tonnes"), 1)},
+        "actions": [{"ref": f"action:{a['id']}", "name": a["name"], "site": a["site"], "in_plan": a.get("selected"), "capex_gbp": a.get("capex"),
+                     "saving_gbp_a_year": a.get("annual_saving"), "cut_t_a_year": _r(a.get("tonnes"), 1), "payback_years": a.get("payback_years"),
+                     "net_value_gbp": a.get("npv"), "why": a.get("why"), "risk": a.get("risk"),
+                     "only_on_paper": a.get("type") == "tariff"} for a in acts],
+        "data_fixes": [{"ref": f"issue:{i}", "kind": x.get("level"), "text": x.get("text")} for i, x in enumerate(res.get("issues") or [])],
+        "also_found": [{"ref": f"found:{c['id']}", "category": c["category"], "scope": c["scope"], "title": c["title"], "detail": c["detail"],
+                        "owner": c["owner"], "status": c.get("status")} for c in res.get("found") or []],
+        "disclosure": {"period": (res.get("disclosure") or {}).get("period"),
+                       "measured_share": (res.get("disclosure") or {}).get("measured_share"),
+                       "still_needed": [n["title"] for n in (res.get("disclosure") or {}).get("needs", []) if not n.get("done")]},
+        "assumptions": {k: v for k, v in (res.get("assumptions") or {}).items() if isinstance(v, (int, float))},
+        "figures": [{"ref": f"ev:{k}", "label": e.get("label"), "value": _r(e.get("value"), 2), "unit": e.get("unit"), "formula": (e.get("formula") or "")[:160]}
+                    for k, e in list(ev.items())[:400]],
+    }
+
+
+def refs_in(ctx: Dict[str, Any], decisions: List[Dict]) -> set:
+    found = set(re.findall(r'"((?:ev|action|issue|found|file):[^"]+)"', json.dumps(ctx)))
+    return found | {f"decision:{i}" for i in range(len(decisions))}
+
+
+PROMPT = (
+    "You answer questions about one company's energy and carbon report, for its sustainability lead. Use ONLY the report "
+    "JSON you are given. Every fact in it has a ref. Reply as JSON: "
+    '{"answer":[{"text":"one sentence","refs":["refs that support it"]}],"gaps":"what the report cannot tell you for this question, or empty"}. '
+    "Rules: two to five sentences, plain English, lead with the answer. Each sentence must cite at least one ref from the report. "
+    "Only use numbers that appear in the report (round them as they are shown). Never estimate, never use outside figures. "
+    "If the report can't answer, say so in gaps and give an empty answer."
+)
+
+
+def _clean(out: Any, ctx: Dict[str, Any], decisions: List[Dict]):
+    from .graph import numbers_ok
+    if not isinstance(out, dict) or not isinstance(out.get("answer"), list):
+        return None
+    allowed = [float(n.replace(",", "")) for n in _NUMS.findall(json.dumps(ctx) + json.dumps(decisions))]
+    known = refs_in(ctx, decisions)
+    kept, dropped = [], 0
+    for s in out["answer"][:6]:
+        if not isinstance(s, dict):
+            continue
+        text = str(s.get("text") or "").strip()
+        refs = [r for r in (s.get("refs") or []) if isinstance(r, str) and r in known]
+        if not text:
+            continue
+        if not refs or not numbers_ok(text, allowed):
+            dropped += 1
+            continue
+        kept.append({"text": text, "refs": refs[:4]})
+    return {"answer": kept, "gaps": str(out.get("gaps") or "").strip(), "dropped": dropped}
+
+
+def _rules(q: str, res: Dict[str, Any], files: List[str]) -> Dict[str, Any]:
+    q = q.lower()
+    acts = [a for a in ((res.get("scenario") or {}).get("actions") or []) if a.get("selected")]
+    base = res.get("baseline") or {}
+    p = (res.get("scenario") or {}).get("portfolio") or {}
+    out: List[Dict] = []
+    if re.search(r"start|first|priorit|best|quick", q) and acts:
+        real = [a for a in acts if a.get("type") != "tariff"] or acts
+        a = max(real, key=lambda x: x.get("npv") or 0)
+        pb = f", paying back in {a['payback_years']} years" if a.get("payback_years") else ""
+        out.append({"text": f"Start with {a['name']} at {a['site']}: £{a['capex']:,} to install, saving £{a['annual_saving']:,} a year{pb}.", "refs": [f"action:{a['id']}"]})
+    elif re.search(r"biggest|most|largest|worst|emit", q) and res.get("sites"):
+        tot = {s["name"]: sum((base.get("sites", {}).get(s["name"], {}).get(f) or {}).get("t") or 0 for f in ("electricity", "gas")) for s in res["sites"]}
+        top = max(tot, key=tot.get)
+        out.append({"text": f"{top} emits the most: {tot[top]:,.0f} of {base.get('total_t', 0):,.0f} tCO2e a year.", "refs": [f"ev:t:{top}:electricity", "ev:t:total"]})
+    elif re.search(r"estimat|missing|gap|confiden|trust|quality", q):
+        bad = [(i, x) for i, x in enumerate(res.get("issues") or []) if x.get("level") in ("estimated", "missing", "filled")]
+        out = [{"text": x["text"], "refs": [f"issue:{i}"]} for i, x in bad[:5]] or [{"text": "No readings were estimated or filled in.", "refs": ["ev:t:total"]}]
+    elif re.search(r"left out|exclud|not (?:in|count)|beyond|water|waste|fleet|scope 3|refrigerant|else", q):
+        out = [{"text": f"{c['title']}.", "refs": [f"found:{c['id']}"]} for c in (res.get("found") or [])[:5]] or \
+              [{"text": "Nothing beyond electricity and gas was in these files, so nothing was left out.", "refs": [f"file:{f}" for f in files[:3]]}]
+    elif re.search(r"cost|invest|budget|spend|sav|pay", q):
+        out.append({"text": f"The plan costs £{p.get('capex', 0):,} and saves £{p.get('annual_saving', 0):,} a year, for £{p.get('npv', 0):,} of net value.", "refs": ["ev:t:total"] + [f"action:{a['id']}" for a in acts[:3]]})
+    return {"answer": out, "gaps": "" if out else "With the AI off I can answer: where to start, which site emits most, what's estimated, what the plan costs, and what was left out.",
+            "dropped": 0, "mode": "rules"}
+
+
+def ask(question: str, res: Dict[str, Any], files: List[str], decisions: Optional[List[Dict]] = None) -> Dict[str, Any]:
+    question = (question or "").strip()[:500]
+    if not question:
+        return {"answer": [], "gaps": "Type a question first.", "dropped": 0, "mode": "rules"}
+    if not llm.enabled():
+        return _rules(question, res, files)
+    decisions = [{"ref": f"decision:{i}", **{k: d.get(k) for k in ("type", "label", "reason", "by", "at", "status") if d.get(k) is not None}}
+                 for i, d in enumerate(decisions or [])]
+    ctx = context(res, files)
+    out = _clean(llm.json_call(PROMPT, f"Report:\n{json.dumps(ctx)}\n\nDecisions recorded by the team:\n{json.dumps(decisions)}\n\nQuestion: {question}"), ctx, decisions)
+    if out is None:
+        return _rules(question, res, files) | {"gaps": "The AI couldn't answer just now, so this is the rules answer."}
+    if not out["answer"] and not out["gaps"]:
+        out["gaps"] = "I couldn't answer that from this report's data without guessing."
+    return out | {"mode": "ai"}

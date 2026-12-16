@@ -204,6 +204,39 @@ for seed in range(25):
 check("25 made-up companies: each builds a plan, and its duplicate, estimated bill and typo are all caught", ok_all)
 check("every sample company is different", len(names) == 25)
 
+sample_files = lambda: dict(FILES)
+print("Also found: data beyond electricity and gas")
+rf = run(sample_files(), [])
+fd = rf["found"]
+cats = {c["category"] for c in fd}
+check("water bills become an item, not a silent skip", "Water" in cats)
+check("the leaking site is spotted by joining water bills to floor areas", any("Leeds Warehouse uses" in c["detail"] for c in fd))
+check("email mentions of refrigerant and fleet become items", {"Refrigerants", "Fleet"} <= cats, str(cats))
+check("every item has a source, an owner and a next step", fd and all(c["source"].get("file") and c["owner"] and c["next_step"] for c in fd))
+check("water isn't counted in the energy figures", abs(rf["baseline"]["total_t"] - run({k: v for k, v in sample_files().items() if k != "energy_bills.csv"} | {"energy_bills.csv": "\n".join(l for l in sample_files()["energy_bills.csv"].splitlines() if ",Water," not in l)}, [])["baseline"]["total_t"]) < 1e-6)
+s1 = next(x for x in rf["disclosure"]["sections"] if x["id"] == "scope1")
+check("Scope 1 items not yet counted are flagged in the disclosure", any("Not counted yet" in g["text"] for g in s1.get("gaps") or []))
+mixed = run({**sample_files(), "fuel.csv": "Site,Period,Fuel,Usage,Unit,Cost (£)\nLeeds Warehouse,Jan-25,Gas oil,3000,litres,2100\nLeeds Warehouse,Feb-25,LPG,900,litres,610",
+             "waste.csv": "Date,Location,Stream,Tonnes\n2025-01-31,Leeds,General waste,1.2"}, [])
+check("gas oil and LPG are never counted as mains gas", abs(mixed["baseline"]["total_t"] - rf["baseline"]["total_t"]) < 1e-6)
+check("an unrecognised waste table still becomes an item", any(c["category"] == "Waste" and c["source"]["file"] == "waste.csv" for c in mixed["found"]))
+cid = fd[0]["id"]
+tri = run(sample_files(), [{"type": "triage", "card": cid, "status": "dismiss", "by": "Sam"}])
+check("a triage decision is kept, with who made it", next(c for c in tri["found"] if c["id"] == cid)["status"] == "dismiss")
+
+print("Ask: answers only from the report")
+from agent.ask import ask, context, refs_in, _clean  # noqa: E402
+files = list(sample_files())
+a1 = ask("Which site emits the most?", rf, files)
+check("answers cite the report", a1["answer"] and all(x["refs"] for x in a1["answer"]))
+a2 = ask("What's the CEO's favourite colour?", rf, files)
+check("says so when the data can't answer", bool(not a2["answer"] and a2["gaps"]))
+ctx = context(rf, files)
+fake = {"answer": [{"text": "Leeds emits 4,321,987 tCO2e.", "refs": ["ev:t:total"]}, {"text": "The plan is sensible.", "refs": ["ev:made-up"]},
+                   {"text": f"The total is {rf['baseline']['total_t']:,.0f} tCO2e.", "refs": ["ev:t:total"]}], "gaps": ""}
+c = _clean(fake, ctx, [])
+check("a sentence with a number not in the report is removed", c["dropped"] == 2 and len(c["answer"]) == 1, str(c))
+
 print("Team storage")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 import store  # noqa: E402
