@@ -23,6 +23,7 @@ export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [shared, setShared] = useState(false);
   const [model, setModel] = useState<CompanyModel | null>(null);
+  const [waiting, setWaiting] = useState("Preparing the sample report… about 30 seconds the first time.");
 
   // Team storage (Postgres) when the server has it; this browser's storage otherwise, and always as a cache.
   const remote = useRef(false);
@@ -92,6 +93,8 @@ export default function App() {
     }
     else if (saved.length) {
       // Older reports: re-run the agent on their own files with today's defaults and wording; names and dates stay.
+      const old = saved.filter((r) => r.v !== VERSION).length;
+      setWaiting(`Updating ${old === 1 ? "your report" : `${old} reports`} to the latest version… about 30 seconds, once.`);
       Promise.all(saved.map(async (r) => {
         if (r.v === VERSION) return r;
         // The built-in sample takes today's sample files, so it always shows what the agent can do now.
@@ -189,7 +192,7 @@ export default function App() {
       {route.page === "report" && current && <ReportView key={current.id} report={current} meta={meta} memory={memory} remember={remember} onChange={update} known={known} />}
       {route.page === "report" && all && !current && <div className="wrap"><div className="alert">That report isn’t on this device. <button className="link" onClick={() => go("#/")}>See all reports</button></div></div>}
       {route.page === "list" && (reports ? <List company={company} reports={reports} decisions={memory.length} shared={shared} model={model}
-        onDelete={(id) => save((all || []).filter((r) => r.id !== id))} onRename={renameCompany} onDeleteCompany={deleteCompany} /> : !error && <Loading />)}
+        onDelete={(id) => save((all || []).filter((r) => r.id !== id))} onRename={renameCompany} onDeleteCompany={deleteCompany} /> : !error && <Loading text={waiting} />)}
     </>
   );
 }
