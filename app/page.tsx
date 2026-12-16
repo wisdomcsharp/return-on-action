@@ -80,7 +80,7 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 10; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 11; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
@@ -277,7 +277,7 @@ function List({ reports, decisions, shared, onDelete }: { reports: Report[]; dec
                 <small>{day(r.created)} · {r.result.sites.length} sites · {Object.keys(r.files).length} files</small>
               </div>
               <div className="rr-stat"><b>{gbpk(p.capex)}</b><small>invest</small></div>
-              <div className="rr-stat"><b>{gbpk(p.annual_saving)}</b><small>saved / yr</small></div>
+              <div className="rr-stat"><b>{gbpk(Math.abs(p.annual_saving))}</b><small>{p.annual_saving < 0 ? "cost / yr" : "saved / yr"}</small></div>
               <div className="rr-stat accent"><b>−{Math.round(p.share_of_baseline * 100)}%</b><small>CO2e</small></div>
               <div className="rr-bar" title={`${num(base)} t today → ${num(base - p.tonnes)} t with the plan`}>
                 <i style={{ width: `${(1 - p.share_of_baseline) * 100}%` }} />
@@ -525,9 +525,11 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
         <div className="hero-line">
           <Stat big={gbpk(p.capex)} small="invest" />
           <span className="arrow">→</span>
-          <Stat big={`${gbpk(p.annual_saving)}/yr`} small="saved" />
+          {/* A plan of green tariffs only costs money each year: say "extra cost", never "saved −£24". */}
+          <Stat big={`${gbpk(Math.abs(p.annual_saving))}/yr`} small={p.annual_saving < 0 ? "extra cost" : "saved"} />
           <span className="arrow">→</span>
-          <Stat big={`−${Math.round(p.share_of_baseline * 100)}%`} small="emissions" accent />
+          <Stat big={Math.round(p.share_of_baseline * 100) ? `−${Math.round(p.share_of_baseline * 100)}%` : "0%"}
+            small={!Math.round(p.share_of_baseline * 100) && p.market_tonnes ? `real cut · ${num(p.market_tonnes)} t on paper only` : "emissions"} accent />
           <span className="arrow">→</span>
           <Stat big={gbpk(p.npv)} small={`net value, ${assume.horizon_years} yrs`} />
         </div>

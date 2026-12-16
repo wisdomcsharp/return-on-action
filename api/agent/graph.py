@@ -531,7 +531,11 @@ def make_brief(scenario: Dict, total_t: float, assumptions: Dict, ai: bool = Tru
             print("[llm] brief had a number not in the data; using the rules version")
     best = max(sel, key=lambda a: a["npv"], default=None)
     return {
-        "headline": f"£{p['capex']:,} cuts emissions {p['share_of_baseline']:.0%} and saves £{p['annual_saving']:,} a year",
+        "headline": "Nothing worth doing yet: there isn't enough about the sites to size any action" if not sel else
+                    (f"£{p['capex']:,} " if p["capex"] else "No capital spend; this plan ")
+                    + (f"cuts emissions {p['share_of_baseline']:.0%}" if round(p["share_of_baseline"] * 100) else
+                       "cuts no physical emissions" + (f" ({p['market_tonnes']:,.0f} t on paper, from a green tariff)" if p.get("market_tonnes") else ""))
+                    + (f" and saves £{p['annual_saving']:,} a year" if p["annual_saving"] >= 0 else f" and costs £{-p['annual_saving']:,} a year more"),
         "summary": f"{len(sel)} actions across our sites remove {p['tonnes']:,.0f} tCO2e a year from a {total_t:,.0f} t baseline. "
                    f"Over {assumptions['horizon_years']} years they return £{p['npv']:,} more than they cost, in today's money.",
         "points": [f"{a['name']} at {a['site']}: £{a['capex']:,}, pays back in {a['payback_years']} yrs, {a['tonnes']:,.0f} t/yr" for a in sel][:4],
