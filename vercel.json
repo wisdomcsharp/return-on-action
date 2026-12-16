@@ -6,5 +6,5 @@
   "headers": [
     { "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }] }
   ],
-  "functions": { "api/index.py": { "includeFiles": "data/**", "maxDuration": 60 } }
+  "functions": { "api/index.py": { "includeFiles": "data/**", "maxDuration": 300 } }
 }
