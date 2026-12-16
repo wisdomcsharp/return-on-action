@@ -134,7 +134,12 @@ def health():
 
 
 @app.get("/api/sample")
-def sample():
+def sample(random: int = 0):
+    """The fixed sample (used by the tests and the first report), or a new made-up company each call."""
+    if random:
+        import secrets
+        from agent.samples import generate
+        return generate(secrets.randbelow(10**9))
     return {"files": sample_files()}
 
 

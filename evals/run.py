@@ -193,6 +193,17 @@ check("odd answers from the model are tidied, not trusted blindly",
       "1234.0" in next(iter(X._to_files("x.png", {"bills": [{"site": "HQ", "period_end": "Feb 2024", "months": "three", "fuel": "Electric", "kwh": "1,234"}]}).values()))
       and X._to_files("x.png", {"bills": "nope", "sites": None}) == {})
 
+print("Random sample companies")
+from agent.samples import generate  # noqa: E402
+ok_all, names = True, set()
+for seed in range(25):
+    g = generate(seed); names.add(g["name"])
+    r = run(g["files"], [])
+    txt = " ".join(i["text"] for i in r["issues"])
+    ok_all &= all(w in txt for w in ("duplicate", "no kWh on the bill", "too high")) and "unknown site" not in txt and bool(r["scenario"]["portfolio"]["ids"])
+check("25 made-up companies: each builds a plan, and its duplicate, estimated bill and typo are all caught", ok_all)
+check("every sample company is different", len(names) == 25)
+
 print("Team storage")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 import store  # noqa: E402

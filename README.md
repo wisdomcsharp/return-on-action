@@ -16,7 +16,7 @@ It answers three questions: **what should we do next, what is the impact, and wh
 
 Click any number to see how it was calculated and the file and row it came from.
 
-It reads CSV, Excel, PDF bills, and photos or scans of bills (these need the AI). It works with whatever you have. Bills without a sites list, a sites list without bills (energy is then estimated from CIBSE TM46 benchmarks for each site's size), or both. Anything estimated is flagged, and you can add or remove files later and rebuild the report.
+Try it with **a sample company**: each click makes up a new one (2 to 5 UK sites, a year of messy bills and an email), so no two demo reports are the same. It reads CSV, Excel, PDF bills, and photos or scans of bills (these need the AI). It works with whatever you have. Bills without a sites list, a sites list without bills (energy is then estimated from CIBSE TM46 benchmarks for each site's size), or both. Anything estimated is flagged, and you can add or remove files later and rebuild the report.
 
 ## Built to be trusted
 

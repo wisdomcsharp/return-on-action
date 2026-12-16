@@ -351,7 +351,11 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
     const r = await readUploads(Array.from(list), setReading);
     setFiles((prev) => ({ ...prev, ...r.files })); setReadNotes((n) => [...n, ...r.notes]);
   };
-  const useSample = async () => { const d = await (await fetch("/api/sample")).json(); setFiles(d.files); setName("Sample company · 3 UK sites"); };
+  // A different made-up company each time, so every demo report has its own estate and numbers.
+  const useSample = async () => {
+    const d = await (await fetch("/api/sample?random=1")).json();
+    setFiles(d.files); setName(d.name || "Sample company"); setReadNotes([]);
+  };
 
   const run = async () => {
     setError(""); setStep(0);
@@ -423,7 +427,7 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
         <label className="namefield">Report name<input value={name} onChange={(e) => setName(e.target.value)} /></label>
         <div className="row">
           <button className="btn" onClick={onCancel}>Cancel</button>
-          <button className="btn" onClick={useSample}>{entries.length ? "Use sample files instead" : "Try with sample files"}</button>
+          <button className="btn" onClick={useSample}>{entries.length ? "New sample company" : "Try with a sample company"}</button>
           <button className="btn primary" disabled={entries.length === 0 || !!reading} onClick={run}>Create report →</button>
         </div>
       </div>
