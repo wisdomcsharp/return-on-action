@@ -551,7 +551,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
 
   const ev = result.evidence;
   const found = result.found || [];
-  const toTriage = found.filter((c) => !c.status).length;
+  const toTriage = found.filter((c) => c.status !== "dismiss").length;
   const p = result.scenario.portfolio;
   const siteColour = (name: string) => SITE_COLOURS[result.sites.findIndex((s) => s.name === name) % SITE_COLOURS.length];
   const after = result.baseline.total_t - p.tonnes;
@@ -585,7 +585,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
         <Step id="data" n={1} title="Your data" sub={`${Object.keys(report.files).length} files · ${fixes} fixes`} active={view === "data"} onClick={() => setView("data")} />
         <Step id="plan" n={2} title="Best plan" sub={`${p.ids.length} actions · ${gbpk(p.capex)}`} active={view === "plan"} onClick={() => setView("plan")} />
         <Step id="report" n={3} title="Reports" sub="Board case · Disclosure" active={view === "report"} onClick={() => setView("report")} />
-        <Step id="found" n={4} title="Also found" sub={found.length ? `${toTriage} of ${found.length} to triage` : "Nothing beyond energy"} active={view === "found"} onClick={() => setView("found")} />
+        <Step id="found" n={4} title="Also found" sub={found.length ? `${toTriage} of ${found.length} open` : "Nothing beyond energy"} active={view === "found"} onClick={() => setView("found")} />
       </nav>
 
       <AskBox report={report} memory={memory} openRef={openRef} refLabel={refLabel} />
@@ -595,7 +595,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
           <h3 className="h">Also found <small>beyond electricity and gas · not counted in the figures above</small></h3>
           {found.length === 0 ? (
             <div className="hint">Nothing beyond electricity and gas in these files. Add water bills, fuel cards, waste records, travel exports or supplier emails under <button className="link" onClick={() => setView("data")}>Your data</button> and they’ll show up here, each with where it came from and who should own it.</div>
-          ) : <div className="hint-row">Each item keeps its source and a suggested owner. Track it or dismiss it; the decision is recorded with who and when.</div>}
+          ) : <div className="hint-row">Each item keeps its source and a suggested owner. Draft a message to them, or dismiss it; a dismissal is recorded with who and when.</div>}
           <div className="found-list">
             {found.map((c) => <FoundCard key={c.id} c={c} onSource={() => setOpen({ source: c.source, title: c.title })} onTriage={(st) => triage(c, st)} />)}
           </div>
@@ -1406,11 +1406,11 @@ function FoundCard({ c, onSource, onTriage }: { c: Found; onSource: () => void; 
       <div className="fd-side">
         <span>For: <b>{c.owner}</b></span>
         <button className="link" onClick={onSource}>From: {c.source.file}{c.source.row ? ` · row ${c.source.row}` : ""}</button>
-        {c.draft && <button className="btn small" onClick={() => setDraft(!draft)}>{draft ? "Hide message" : "Draft message"}</button>}
-        {c.status ? (
-          <span className="fd-status">{c.status === "track" ? "Tracking" : "Dismissed"}{c.by ? ` · ${c.by}` : ""} <button className="link" onClick={() => onTriage(null)}>Undo</button></span>
+        {c.draft && <button className="btn small primary" onClick={() => setDraft(!draft)}>{draft ? "Hide message" : "Draft message"}</button>}
+        {c.status === "dismiss" ? (
+          <span className="fd-status">Dismissed{c.by ? ` · ${c.by}` : ""} <button className="link" onClick={() => onTriage(null)}>Undo</button></span>
         ) : (
-          <span className="fd-btns"><button className="btn small primary" onClick={() => onTriage("track")}>Track</button><button className="btn small" onClick={() => onTriage("dismiss")}>Dismiss</button></span>
+          <span className="fd-btns"><button className="btn small" onClick={() => onTriage("dismiss")}>Dismiss</button></span>
         )}
       </div>
     </div>
