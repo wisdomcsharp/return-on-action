@@ -167,15 +167,58 @@ The frameworks view maps climate requirements to the report's data. It isn't a c
 
 ## Quick start
 
+Run it on your own computer in about five minutes. No coding needed: you copy four commands into a terminal.
+
+**1. Install three free tools** (skip any you already have)
+
+| Tool | What it's for | Get it |
+|---|---|---|
+| **Git** | Downloads this project | [git-scm.com/downloads](https://git-scm.com/downloads) |
+| **Python 3.9 or newer** | Runs the part that reads your files and does the sums | [python.org/downloads](https://www.python.org/downloads/) |
+| **Node.js 20 or newer** | Runs the screens you click around in | [nodejs.org](https://nodejs.org/) (pick "LTS") |
+
+Works on Mac and Linux. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install) (Microsoft's free Linux add-on) and run the commands there.
+
+**2. Open a terminal** (on a Mac: press <kbd>⌘</kbd> + <kbd>Space</kbd>, type *Terminal*, press <kbd>Enter</kbd>) **and paste these one at a time:**
+
 ```bash
 git clone https://github.com/wisdomcsharp/return-on-action.git
-cd return-on-action
-python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt uvicorn
-npm install
-npm run dev      # app on http://localhost:3000, agent on :8000
 ```
+Downloads the project into a new folder called `return-on-action`.
 
-Click **Try with a sample company** to see a full report straight away. Each sample is made up, with a year of deliberately messy data.
+```bash
+cd return-on-action
+```
+Moves into that folder.
+
+```bash
+npm run setup
+```
+Installs everything the app needs, one time only (a minute or two). It makes a private Python folder, `.venv`, inside the project, so nothing is installed system-wide and deleting the project folder removes it all. That folder gets the Python libraries listed in `requirements-dev.txt`: the ones that read spreadsheets and PDFs, run the analysis and serve it to the screens. It also gets the test tools, and `uvicorn`, a small web server that runs the Python part on your computer. Then it installs the libraries for the screens. Yellow `warn` lines are normal; only red `error` lines matter.
+
+```bash
+npm run dev
+```
+Starts the app. Leave this window open while you use it.
+
+**3. Open [http://localhost:3000](http://localhost:3000)** in your browser and click **Try with a sample company** to see a full report straight away. Each sample is made up, with a year of deliberately messy data.
+
+To stop the app, click the terminal and press <kbd>Ctrl</kbd> + <kbd>C</kbd>. To start it again later, open a terminal, run `cd return-on-action`, then `npm run dev`.
+
+**Optional: switch on the AI.** Everything works without it: the numbers, plan and reports come from rules and official factors. The AI adds reading photos and scanned PDFs, better wording, and answers to questions. To turn it on, copy `.env.example` to a new file called `.env.local`, paste your OpenAI key after `OPENAI_API_KEY=`, and restart the app.
+
+<details>
+<summary><b>If something goes wrong</b></summary>
+<br>
+
+| You see | Do this |
+|---|---|
+| `command not found: git`, `python3` or `npm` | That tool from step 1 isn't installed yet, or the terminal was open before you installed it. Install it, then open a new terminal. |
+| `port 3000` or `8000` `already in use` | The app is already running in another terminal window. Use that one, or press <kbd>Ctrl</kbd> + <kbd>C</kbd> there first. |
+| The page shows an error when you make a report | Look in the terminal for red text, press <kbd>Ctrl</kbd> + <kbd>C</kbd> and run `npm run dev` again. |
+| Anything else | Delete the `.venv` and `node_modules` folders inside the project and run `npm run setup` again. |
+
+</details>
 
 <details>
 <summary><b>Settings</b> (all optional, in <code>.env.local</code>)</summary>

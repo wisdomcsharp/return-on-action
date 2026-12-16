@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
+    "setup": "python3 -m venv .venv && .venv/bin/pip install -q --upgrade pip && .venv/bin/pip install -q -r requirements-dev.txt && npm install",
     "dev": "concurrently -n api,web -c blue,green \"npm:api\" \"next dev\"",
     "api": ".venv/bin/uvicorn api.index:app --port 8000 --reload --reload-dir api",
     "web": "next dev",
