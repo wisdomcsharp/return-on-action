@@ -4,6 +4,8 @@ Turn a pile of energy bills, a sites list and a few emails into a costed carbon 
 
 It answers three questions: **what should we do next, what is the impact, and what is the return?**
 
+**Live demo:** [return-on-action.vercel.app](https://return-on-action.vercel.app) (private; password required)
+
 ## What it does
 
 1. **Reads messy data.** Bill exports from any supplier, a sites list, free-text emails. It fixes duplicates, typos, mixed formats and estimated bills, and fills gaps from the emails. Every fix is listed.
