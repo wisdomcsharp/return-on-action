@@ -102,8 +102,24 @@ d, E = r["disclosure"], r["evidence"]
 check("Scope 1 + Scope 2 = total footprint", abs(E["t:scope1"]["value"] + E["t:scope2"]["value"] - r["baseline"]["total_t"]) < 0.2)
 ids = [i for sec in d["sections"] for row in sec.get("rows", []) for i in row.get("ev", [])]
 check("every disclosure figure links to evidence", ids and all(i in E for i in ids), [i for i in ids if i not in E])
-check("market-based Scope 2 is not made up", not any(i for i in E if "market" in i) and any("market-based" in n.lower() for n in d["needs"]))
-check("gaps to confirm are listed before publishing", any("Confirm" in n for n in d["needs"]))
+check("market-based Scope 2 is not made up", not any(i.startswith(("t:mkt", "t:scope2m")) for i in E) and not next(n for n in d["needs"] if n["id"] == "market")["done"])
+check("readings to confirm are on the checklist", not next(n for n in d["needs"] if n["id"] == "readings")["done"] and not d["ready"])
+
+print("Before publishing: every item can be done in the app")
+asks = [i for i in r["issues"] if i.get("ask")]
+fb = [{"type": "reading", "key": asks[0]["key"], "kwh": 30000, "by": "Sam"}] + [{"type": "reading", "key": i["key"]} for i in asks[1:]]
+fb += [{"type": "market", "site": x["name"], "kg_per_kwh": 0.0 if k == 0 else 0.2} for k, x in enumerate(r["sites"])]
+fb += [{"type": "scope3", "reason": "not material"}, {"type": "target", "base_year": 2025, "cut": 0.4, "by_year": 2030}]
+r2 = run(FILES, fb); d2, E2 = r2["disclosure"], r2["evidence"]
+check("confirming every reading ticks it off", next(n for n in d2["needs"] if n["id"] == "readings")["done"] and d2["measured_share"] == 1.0)
+fixed = next(rec for rec in E2.values() if rec["id"].startswith("rec:") and asks[0]["key"]["site"] in rec["label"]
+             and rec["label"].endswith(f"{asks[0]['key']['fuel']}") and rec["value"] == 30000)
+check("a corrected reading flows into the footprint", bool(fixed) and abs(r2["baseline"]["total_t"] - r["baseline"]["total_t"]) > 0.1)
+mk = E2.get("t:scope2m", {}).get("value")
+exp = sum(r2["baseline"]["sites"][x["name"]]["electricity"]["kwh"] * (0.0 if k == 0 else 0.2) / 1000 for k, x in enumerate(r2["sites"]))
+check("market-based Scope 2 uses the supplier figures given", mk is not None and abs(mk - exp) < 0.2, f"{mk} vs {exp:.1f}")
+check("target is worked out from the base year", abs(E2["t:target"]["value"] - r2["baseline"]["total_t"] * 0.6) < 0.2)
+check("with all four done, the report is ready to publish", d2["ready"] and all(n["done"] for n in d2["needs"]))
 
 print("From recommendation to action")
 check("every action has next steps with owners", all(a.get("next_steps") and all(x["owner"] for x in a["next_steps"]) for a in r["actions"]))

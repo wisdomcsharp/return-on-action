@@ -104,7 +104,7 @@ def ingest(state: State) -> State:
                             "cost": None, "confidence": conf, "source": r["source"], "note": "",
                             "steps": [f"Read from email: “{r.get('quote', '')}”"]})
             sender = next((l.split(":", 1)[1].strip() for l in text.splitlines() if l.lower().startswith("from:")), "") or f"Facilities, {key[0]}"
-            issues.append({"level": "filled", "source": r["source"],
+            issues.append({"level": "filled", "source": r["source"], "key": {"site": key[0], "month": key[1], "fuel": key[2]}, "kwh": round(float(r["kwh"])),
                            "text": f"{key[0]}, {MONTH_NAMES[key[1]-1]} {key[2]}: missing from the bills, filled from {fname}"
                                    + (" (writer said the reading is rough)" if conf < 0.7 else ""),
                            "ask": {"to": sender,
@@ -112,6 +112,25 @@ def ingest(state: State) -> State:
                                            + ("You mentioned it was rough. Could you confirm it from the meter or the supplier's bill? "
                                               if conf < 0.7 else "Could you send the supplier's bill for that month so we have it on file? ")
                                            + "It goes into our emissions report. Thanks."}})
+
+    # Readings a person has confirmed or corrected (from the disclosure checklist) override what was inferred.
+    for fb in state.get("feedback") or []:
+        if fb.get("type") != "reading":
+            continue
+        k, who = fb.get("key") or {}, fb.get("by") or "you"
+        why = f": {fb['reason']}" if fb.get("reason") else ""
+        for r in records:
+            if (r["site"], r["month"], r["fuel"]) == (k.get("site"), k.get("month"), k.get("fuel")):
+                if fb.get("kwh") is not None:
+                    r["kwh"] = float(fb["kwh"])
+                    r["steps"].append(f"Set to {r['kwh']:,.0f} kWh by {who}{why}")
+                else:
+                    r["steps"].append(f"Confirmed by {who}{why}")
+                r["confidence"] = 1.0
+        for i in issues:
+            if i.get("key") == k:
+                i["resolved"] = {"how": "corrected" if fb.get("kwh") is not None else "confirmed", "by": who,
+                                 "kwh": fb.get("kwh")}
 
     state.update(sites=sites, records=records, issues=issues)
     fixed = sum(1 for i in issues if i["level"] in ("fixed", "estimated", "filled"))
@@ -423,17 +442,63 @@ def disclose(state: State) -> State:
                                                        f"Total tCO2e × 1000 ÷ {area:,.0f} m² floor area", inputs=["t:total"])], "total": True})
 
     recs = state["records"]
-    measured = sum(1 for r in recs if r["confidence"] >= 1.0)  # straight from a bill, unchanged
+    measured = sum(1 for r in recs if r["confidence"] >= 1.0)  # straight from a bill, or confirmed by a person
     share = measured / len(recs) if recs else 0
-    gaps = [i for i in state["issues"] if i.get("ask")]  # readings that were estimated, filled or corrected
+    asked = [i for i in state["issues"] if i.get("ask")]   # readings that were estimated, filled or corrected
+    gaps = [i for i in asked if not i.get("resolved")]
+    fb = state.get("feedback") or []
+    market = {f["site"]: f for f in fb if f.get("type") == "market"}
+    scope3 = next((f for f in reversed(fb) if f.get("type") == "scope3"), None)
+    target = next((f for f in reversed(fb) if f.get("type") == "target"), None)
     months = sorted({(r["year"], r["month"]) for r in recs})
     period = f"{MONTH_NAMES[months[0][1]-1]} {months[0][0]} to {MONTH_NAMES[months[-1][1]-1]} {months[-1][0]}" if months else "not known"
 
-    needs = ["Market-based Scope 2 needs your supplier's fuel mix or contracts (REGOs). Until then it is shown as not calculated.",
-             "Scope 3 (suppliers, travel, waste and so on) is not covered by these files.",
-             "No base year or target is set yet: add them to report progress against a goal."]
-    if gaps:
-        needs.insert(0, f"{len(gaps)} reading{'s were' if len(gaps) != 1 else ' was'} estimated, filled or corrected. Confirm them before publishing.")
+    # Market-based Scope 2, per site, only from what the company tells us (a supplier's disclosed factor, or REGO-backed = 0).
+    mkt_rows, mkt_ids = [], []
+    for x in sites:
+        f = market.get(x["name"])
+        if f is None:
+            mkt_rows.append({"label": x["name"], "text": "Needs your supplier's figure"})
+            continue
+        b = base[x["name"]]["electricity"]
+        mid = _ev(state, f"t:mkt:{x['name']}", f"{x['name']} electricity, market-based", round(b["kwh"] * float(f["kg_per_kwh"]) / 1000, 1), "tCO2e",
+                  f"kWh × {float(f['kg_per_kwh']):.3f} kgCO2e/kWh ({f.get('label') or 'your supplier'}) ÷ 1000", inputs=[b["ev_kwh"]],
+                  sources=[{"file": f"Set by {f.get('by') or 'you'}" + (f": {f['reason']}" if f.get("reason") else "")}])
+        mkt_rows.append({"label": x["name"], "ev": [mid]})
+        mkt_ids.append(mid)
+    mkt_done = len(mkt_ids) == len(sites)
+    if mkt_done:
+        mkt_rows.append({"label": "Total Scope 2 (market-based)", "total": True,
+                         "ev": [_ev(state, "t:scope2m", "Scope 2, market-based", round(sum(state["evidence"][i]["value"] for i in mkt_ids), 1),
+                                    "tCO2e", "Sum of each site's market-based electricity emissions", inputs=mkt_ids)]})
+
+    target_rows = []
+    if target:
+        cut, by_year = float(target["cut"]), int(target["by_year"])
+        target_rows = [
+            {"label": f"Base year {target['base_year']}", "ev": ["t:total"]},
+            {"label": f"Target for {by_year}: −{cut:.0%}", "total": True,
+             "ev": [_ev(state, "t:target", f"Target emissions in {by_year}", round(state["baseline"]["total_t"] * (1 - cut), 1), "tCO2e",
+                        f"Base-year total × (1 − {cut:.0%})", inputs=["t:total"],
+                        sources=[{"file": f"Set by {target.get('by') or 'you'}" + (f": {target['reason']}" if target.get("reason") else "")}])]}]
+
+    needs = [
+        {"id": "readings", "done": not gaps,
+         "title": f"Confirm {len(gaps)} reading{'s' if len(gaps) != 1 else ''} that were estimated, filled or corrected" if gaps
+                  else f"All {len(asked)} uncertain readings confirmed or corrected",
+         "action": "Review readings"},
+        {"id": "market", "done": mkt_done,
+         "title": "Market-based Scope 2 is calculated from your suppliers' figures" if mkt_done
+                  else f"Add your electricity supplier's emissions figure ({len(market)} of {len(sites)} sites done)",
+         "action": "Add supplier figures"},
+        {"id": "scope3", "done": bool(scope3),
+         "title": "Scope 3 is stated as not included, with the reason" if scope3 else "Say whether Scope 3 (suppliers, travel, waste) is included",
+         "action": "Decide on Scope 3"},
+        {"id": "target", "done": bool(target),
+         "title": f"Target set: −{float(target['cut']):.0%} by {target['by_year']} against {target['base_year']}" if target
+                  else "Set a base year and a target, to report progress against a goal",
+         "action": "Set a target"},
+    ]
 
     state["disclosure"] = {
         "period": period,
@@ -447,17 +512,23 @@ def disclose(state: State) -> State:
             {"id": "scope1", "title": "Scope 1: direct emissions",
              "text": "Natural gas burned in boilers and heaters, kWh × the DESNZ 2025 factor for natural gas (gross calorific value).",
              "rows": [*[{"label": x["name"], "ev": [f"t:{x['name']}:gas"]} for x in sites], {"label": "Total Scope 1", "ev": ["t:scope1"], "total": True}]},
-            {"id": "scope2", "title": "Scope 2: purchased electricity",
-             "text": "Location-based: kWh × the DESNZ 2025 UK grid factor. Market-based: not calculated, because the files hold no "
-                     "supplier fuel mix or renewable certificates (REGOs) to base it on.",
+            {"id": "scope2", "title": "Scope 2: purchased electricity, location-based",
+             "text": "kWh × the DESNZ 2025 UK grid factor.",
              "rows": [*[{"label": x["name"], "ev": [f"t:{x['name']}:electricity"]} for x in sites],
-                      {"label": "Total Scope 2 (location-based)", "ev": ["t:scope2"], "total": True},
-                      {"label": "Scope 2 (market-based)", "text": "Not calculated: needs supplier data"}]},
+                      {"label": "Total Scope 2 (location-based)", "ev": ["t:scope2"], "total": True}]},
+            {"id": "scope2m", "title": "Scope 2: purchased electricity, market-based",
+             "text": "kWh × each supplier's own emissions figure (from its fuel mix disclosure), or zero where every kWh is backed by REGO certificates.",
+             "rows": mkt_rows},
             {"id": "total", "title": "Total Scope 1 + 2", "rows": [{"label": "Total, location-based", "ev": ["t:total"]}]},
+            {"id": "scope3", "title": "Scope 3",
+             "text": f"Not included in this report: {scope3['reason']}" if scope3 and scope3.get("reason") else
+                     "Not included in this report." if scope3 else "Not yet decided."},
+            *([{"id": "target", "title": "Target", "rows": target_rows,
+                "text": f"Reduce Scope 1 and 2 emissions by {float(target['cut']):.0%} by {target['by_year']}, from a {target['base_year']} base year."}] if target else []),
             {"id": "intensity", "title": "Intensity ratio", "text": "Emissions per square metre of floor area, so sites of different sizes can be compared year on year.", "rows": rows_int},
             {"id": "quality", "title": "Data quality",
-             "text": f"{measured} of {len(recs)} monthly readings ({share:.0%}) come straight from supplier bills. The other {len(recs) - measured} were "
-                     "estimated from cost, filled from correspondence, or corrected; each is listed below with its source.",
+             "text": f"{measured} of {len(recs)} monthly readings ({share:.0%}) come from supplier bills or were confirmed by the team."
+                     + (f" The other {len(recs) - measured} were estimated from cost, filled from correspondence, or corrected; each is listed below with its source." if gaps else ""),
              "gaps": [{"text": g["text"], "source": g["source"]} for g in gaps]},
             {"id": "method", "title": "Method and sources",
              "text": "GHG Protocol Corporate Standard, operational control. Emission factors: "
@@ -465,10 +536,12 @@ def disclose(state: State) -> State:
                      "Calculations are repeatable: every figure links to the readings and factors behind it."},
         ],
         "needs": needs,
+        "ready": all(n["done"] for n in needs),
         "measured_share": share,
+        "target": {"cut": float(target["cut"]), "by_year": int(target["by_year"]), "base_year": target["base_year"]} if target else None,
     }
     _trace(state, "disclose", f"Drafted an emissions disclosure: Scope 1 {s1:,.0f} t, Scope 2 {s2:,.0f} t, "
-                              f"{share:.0%} of readings measured, {len(needs)} things to confirm.", "rules")
+                              f"{share:.0%} of readings confirmed, {sum(not n['done'] for n in needs)} things to do before publishing.", "rules")
     return state
 
 

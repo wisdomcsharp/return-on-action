@@ -19,11 +19,29 @@ const BASIS: Record<string, string> = { official: "Official UK data", industry: 
 type Feedback =
   | ({ type: "reject"; action: string; label: string } & Stamp)
   | ({ type: "set"; key: string; value: number; label?: string; shown?: string } & Stamp)
-  | ({ type: "quote"; action: string; value: number; label?: string } & Stamp);
+  | ({ type: "quote"; action: string; value: number; label?: string } & Stamp)
+  | ({ type: "reading"; key: ReadingKey; kwh?: number; label: string } & Stamp)
+  | ({ type: "market"; site: string; kg_per_kwh: number; label: string } & Stamp)
+  | ({ type: "scope3" } & Stamp)
+  | ({ type: "target"; base_year: number; cut: number; by_year: number } & Stamp);
+type ReadingKey = { site: string; month: number; fuel: string };
 // Who made a decision, when, and why: the knowledge that usually leaves with people.
 type Stamp = { reason?: string; by?: string; at?: string };
-const memLabel = (m: Feedback) =>
-  m.type === "reject" ? `Skip ${m.label}` : m.type === "quote" ? `Quote: ${m.label} = ${gbp(m.value)}` : `${m.label || m.key} = ${m.shown ?? m.value}`;
+const memLabel = (m: Feedback): string => {
+  switch (m.type) {
+    case "reject": return `Skip ${m.label}`;
+    case "quote": return `Quote: ${m.label} = ${gbp(m.value)}`;
+    case "set": return `${m.label || m.key} = ${m.shown ?? m.value}`;
+    case "reading": return m.kwh != null ? `${m.label}: set to ${num(m.kwh)} kWh` : `${m.label}: confirmed`;
+    case "market": return `${m.site} electricity: ${m.label}`;
+    case "scope3": return "Scope 3 left out of the disclosure";
+    case "target": return `Target: −${Math.round(m.cut * 100)}% by ${m.by_year} (base year ${m.base_year})`;
+  }
+};
+// One decision per subject: a new answer replaces the old one.
+const sameSubject = (a: Feedback, b: Feedback) =>
+  a.type === b.type && (a.type === "reading" ? JSON.stringify(a.key) === JSON.stringify((b as any).key)
+    : a.type === "market" ? a.site === (b as any).site : a.type === "scope3" || a.type === "target");
 
 // How each kind of figure is shown and typed: percentages as %, pence as p, everything else as is.
 const UNITS: Record<string, { scale: number; pre?: string; post: string; dp: number }> = {
@@ -45,10 +63,15 @@ type Result = {
   scenario: { actions: Action[]; portfolio: any }; brief: any; evidence: Record<string, Evidence>;
   trace: { node: string; summary: string; mode: string }[]; learned: string[]; assumptions: any; ai: boolean; model: string | null;
 };
-type Issue = { level: string; text: string; source: Source; ask?: { to: string; text: string } };
+type Issue = {
+  level: string; text: string; source: Source; ask?: { to: string; text: string };
+  key?: ReadingKey; kwh?: number; resolved?: { how: "confirmed" | "corrected"; by: string; kwh?: number | null };
+};
+type Need = { id: "readings" | "market" | "scope3" | "target"; title: string; done: boolean; action: string };
 type DRow = { label: string; ev?: string[]; cols?: string[]; total?: boolean; text?: string };
 type Disclosure = {
-  period: string; measured_share: number; needs: string[];
+  period: string; measured_share: number; needs: Need[]; ready: boolean;
+  target: { cut: number; by_year: number; base_year: number } | null;
   sections: { id: string; title: string; text?: string; rows?: DRow[]; gaps?: { text: string; source: Source }[] }[];
 };
 type Pins = { include: string[]; exclude: string[] };
@@ -57,7 +80,7 @@ type Meta = { defaults: Record<string, number>; sources: Record<string, { label:
 type Route = { page: "list" } | { page: "new" } | { page: "report"; id: string };
 
 const REPORTS_KEY = "roa-reports";
-const VERSION = 7; // bump when the agent's output changes, so saved reports are rebuilt from their files
+const VERSION = 9; // bump when the agent's output changes, so saved reports are rebuilt from their files
 const MEMORY_KEY = "roa-memory";
 const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 const ELEC = "#464668", GAS = "#f0b080";
@@ -72,8 +95,10 @@ const fmt = (e: Evidence) =>
   e.unit === "£/kWh" ? `£${e.value.toFixed(3)}` : e.unit === "kgCO2e/kWh" ? e.value.toFixed(5) : num(e.value, e.unit.startsWith("tCO2e") || e.unit === "kgCO2e/m²" ? 1 : 0);
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-async function post(path: string, body: any) {
+async function post(path: string, body: any, retry = 1): Promise<any> {
   const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  // A server that is still starting up (or a cold start on Vercel) can fail once: try again before giving up.
+  if (r.status >= 500 && retry > 0) { await new Promise((ok) => setTimeout(ok, 1500)); return post(path, body, retry - 1); }
   if (!r.ok) {
     let msg = `${path}: ${r.status}`;
     try { msg = (await r.json()).detail || msg; } catch { /* keep status */ }
@@ -326,6 +351,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
   const [open, setOpen] = useState<{ ev?: string; source?: Source; title?: string } | null>(null);
   const [doc, setDoc] = useState<"board" | "disclosure">("board");
   const [showDecisions, setShowDecisions] = useState(false);
+  const [fixing, setFixing] = useState<Need["id"] | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [who, setWhoState] = useState("");
@@ -362,6 +388,9 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
       onChange({ ...latest.current, result: r, assume: r.assumptions, pins: { include: [], exclude: [] } });
     } finally { setBusy(false); }
   };
+
+  // Answers from the disclosure checklist are decisions too: recorded with who, when and why.
+  const decide = (items: Feedback[]) => teach([...memory.filter((m) => !items.some((n) => sameSubject(m, n))), ...items]);
 
   const redraft = async () => {
     setBusy(true);
@@ -504,7 +533,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
         </div>
       )}
       {view === "report" && doc === "disclosure" && (
-        <DisclosureView d={result.disclosure} ev={ev} open={setOpen} actions={result.scenario.actions} p={p} />
+        <DisclosureView d={result.disclosure} ev={ev} open={setOpen} actions={result.scenario.actions} p={p} total={result.baseline.total_t} onFix={setFixing} />
       )}
       {view === "report" && doc === "board" && (
         <section className="card report">
@@ -551,6 +580,8 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
 
       <p className="foot">Emission factors DESNZ 2025 · Click any underlined number to see its source</p>
       {open && <Drawer open={open} ev={ev} onOpen={(id) => setOpen({ ev: id })} onClose={() => setOpen(null)} />}
+      {fixing && <FixPanel id={fixing} result={result} memory={memory} busy={busy} who={who} setWho={setWho}
+        onDecide={decide} onGo={setFixing} onClose={() => setFixing(null)} />}
       {showDecisions && <Decisions memory={memory} onForget={(i) => teach(memory.filter((_, j) => j !== i))} onClose={() => setShowDecisions(false)} />}
     </div>
   );
@@ -764,6 +795,148 @@ function ActionRow({ a, who, setWho, colour, max, onToggle, onEv, onReject, onTu
   );
 }
 
+const MONTH_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function FixPanel({ id, result, memory, busy, who, setWho, onDecide, onGo, onClose }: {
+  id: Need["id"]; result: Result; memory: Feedback[]; busy: boolean; who: string; setWho: (v: string) => void;
+  onDecide: (f: Feedback[]) => void; onGo: (id: Need["id"]) => void; onClose: () => void;
+}) {
+  useEffect(() => {
+    const k = (x: KeyboardEvent) => x.key === "Escape" && onClose();
+    window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  const needs = result.disclosure.needs;
+  const idx = needs.findIndex((n) => n.id === id);
+  const need = needs[idx];
+  const next = needs.find((n, i) => i > idx && !n.done) || needs.find((n) => !n.done && n.id !== id);
+  return (
+    <>
+      <div className="drawer-bg" onClick={onClose} />
+      <aside className="drawer fix" role="dialog" aria-label={need.action}>
+        <div className="row" style={{ justifyContent: "space-between" }}>
+          <span className="fix-step">Step {idx + 1} of {needs.length}</span>
+          <button className="link" onClick={onClose}>Close ✕</button>
+        </div>
+        <div className="fix-dots">{needs.map((n) => <button key={n.id} className={`${n.done ? "done" : ""} ${n.id === id ? "on" : ""}`} onClick={() => onGo(n.id)} aria-label={n.action} />)}</div>
+        <h3>{need.action}</h3>
+        <label className="who fix-who">Recorded as <input value={who} onChange={(e) => setWho(e.target.value)} placeholder="your name" /></label>
+        {id === "readings" && <FixReadings issues={result.issues.filter((i) => i.ask)} busy={busy} onDecide={onDecide} />}
+        {id === "market" && <FixMarket sites={result.sites.map((s) => s.name)} memory={memory} busy={busy} onDecide={onDecide} />}
+        {id === "scope3" && <FixScope3 memory={memory} busy={busy} onDecide={onDecide} />}
+        {id === "target" && <FixTarget period={result.disclosure.period} memory={memory} busy={busy} onDecide={onDecide} />}
+        <div className={`fix-foot ${need.done ? "done" : ""}`}>
+          {need.done ? <span>✓ Done: {need.title}</span> : <span>{need.title}</span>}
+          {need.done && (next ? <button className="btn primary small" onClick={() => onGo(next.id)}>Next: {next.action} →</button>
+            : <button className="btn primary small" onClick={onClose}>All done: ready to publish</button>)}
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function FixReadings({ issues, busy, onDecide }: { issues: Issue[]; busy: boolean; onDecide: (f: Feedback[]) => void }) {
+  const [vals, setVals] = useState<Record<number, string>>({});
+  const [asking, setAsking] = useState<number | null>(null);
+  return (
+    <div className="fix-body">
+      <p className="muted-p">These readings were not taken straight from a bill. Check each one: confirm it, or type the right figure from the meter or the supplier’s bill.</p>
+      {issues.map((i, k) => {
+        const label = i.key ? `${i.key.site}, ${MONTH_LONG[i.key.month - 1]} ${i.key.fuel}` : i.text;
+        const save = (kwh?: number) => i.key && onDecide([{ type: "reading", key: i.key, label, ...(kwh != null ? { kwh } : {}) } as Feedback]);
+        return (
+          <div key={k} className={`fix-item ${i.resolved ? "done" : ""}`}>
+            <div className="fi-head"><b>{label}</b><span>{num(i.resolved?.kwh ?? i.kwh ?? 0)} kWh</span></div>
+            <small>{i.text}</small>
+            {i.resolved ? (
+              <div className="fi-done">✓ {i.resolved.how === "corrected" ? "Corrected" : "Confirmed"} by {i.resolved.by}
+                <button className="link" onClick={() => setVals({ ...vals, [k]: String(i.resolved?.kwh ?? i.kwh ?? "") })}>Change</button></div>
+            ) : null}
+            {(!i.resolved || vals[k] !== undefined) && (
+              <div className="fi-actions">
+                {!i.resolved && <button className="btn small" disabled={busy} onClick={() => save()}>Looks right</button>}
+                <span className="unit-input"><input inputMode="decimal" placeholder="Correct figure" value={vals[k] ?? ""} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} /><i>kWh</i></span>
+                <button className="btn small" disabled={busy || !Number(vals[k])} onClick={() => { save(Number(vals[k])); const v = { ...vals }; delete v[k]; setVals(v); }}>Use this</button>
+                {i.ask && <button className="link" onClick={() => setAsking(asking === k ? null : k)}>{asking === k ? "Hide message" : "Ask someone"}</button>}
+              </div>
+            )}
+            {asking === k && i.ask && (
+              <div className="ask-box"><div className="ask-to">To: <b>{i.ask.to}</b></div><p>{i.ask.text}</p>
+                <button className="btn small" onClick={() => navigator.clipboard?.writeText(i.ask!.text)}>Copy message</button></div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function FixMarket({ sites, memory, busy, onDecide }: { sites: string[]; memory: Feedback[]; busy: boolean; onDecide: (f: Feedback[]) => void }) {
+  const had = (site: string) => memory.find((m) => m.type === "market" && m.site === site) as Extract<Feedback, { type: "market" }> | undefined;
+  const [rows, setRows] = useState<Record<string, { kind: "" | "rego" | "supplier"; g: string }>>(() =>
+    Object.fromEntries(sites.map((s) => { const h = had(s); return [s, h ? { kind: h.kg_per_kwh === 0 ? "rego" : "supplier", g: h.kg_per_kwh ? String(Math.round(h.kg_per_kwh * 1000)) : "" } : { kind: "", g: "" }]; })));
+  const ready = sites.filter((s) => rows[s].kind === "rego" || (rows[s].kind === "supplier" && Number(rows[s].g) > 0));
+  return (
+    <div className="fix-body">
+      <p className="muted-p">Market-based Scope 2 uses the electricity you actually buy. For each site, pick what your contract says. UK suppliers publish
+        their emissions figure in grams of CO2 per kWh as their <b>fuel mix disclosure</b>, on bills and on their website.</p>
+      {sites.map((s) => (
+        <div key={s} className="fix-item">
+          <div className="fi-head"><b>{s}</b></div>
+          <div className="seg">
+            <button className={rows[s].kind === "rego" ? "on" : ""} onClick={() => setRows((rs) => ({ ...rs, [s]: { ...rs[s], kind: "rego" } }))}>100% renewable, with REGOs</button>
+            <button className={rows[s].kind === "supplier" ? "on" : ""} onClick={() => setRows((rs) => ({ ...rs, [s]: { ...rs[s], kind: "supplier" } }))}>Supplier’s figure</button>
+          </div>
+          {rows[s].kind === "supplier" && (
+            <span className="unit-input"><input inputMode="decimal" placeholder="e.g. from the bill" value={rows[s].g} onChange={(e) => setRows((rs) => ({ ...rs, [s]: { ...rs[s], g: e.target.value } }))} /><i>g CO2 per kWh</i></span>
+          )}
+        </div>
+      ))}
+      <button className="btn primary" disabled={busy || !ready.length} onClick={() => onDecide(ready.map((s) => rows[s].kind === "rego"
+        ? { type: "market", site: s, kg_per_kwh: 0, label: "100% renewable, REGO-backed" }
+        : { type: "market", site: s, kg_per_kwh: Number(rows[s].g) / 1000, label: `supplier figure ${rows[s].g} g/kWh` }) as Feedback[])}>
+        Save {ready.length ? `${ready.length} site${ready.length === 1 ? "" : "s"}` : ""}
+      </button>
+    </div>
+  );
+}
+
+function FixScope3({ memory, busy, onDecide }: { memory: Feedback[]; busy: boolean; onDecide: (f: Feedback[]) => void }) {
+  const had = memory.find((m) => m.type === "scope3");
+  const [reason, setReason] = useState(had?.reason || "");
+  return (
+    <div className="fix-body">
+      <p className="muted-p">Scope 3 covers emissions in your value chain: what you buy, business travel, waste, commuting and more. These files don’t
+        include that data. A disclosure should say plainly whether it is included and why not.</p>
+      <label className="fix-field">Why it is left out this time
+        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. supplier data being collected; to be added next year" />
+      </label>
+      <button className="btn primary" disabled={busy || !reason.trim()} onClick={() => onDecide([{ type: "scope3", reason: reason.trim() }])}>Leave it out and say so</button>
+      <small className="muted-p">To include it later, add spend or travel data to a new report.</small>
+    </div>
+  );
+}
+
+function FixTarget({ period, memory, busy, onDecide }: { period: string; memory: Feedback[]; busy: boolean; onDecide: (f: Feedback[]) => void }) {
+  const had = memory.find((m) => m.type === "target") as Extract<Feedback, { type: "target" }> | undefined;
+  const baseYear = Number(period.match(/(\d{4})\s*$/)?.[1]) || new Date().getFullYear() - 1;
+  const [cut, setCut] = useState(had ? String(Math.round(had.cut * 100)) : "");
+  const [by, setBy] = useState(had ? String(had.by_year) : "");
+  const [reason, setReason] = useState(had?.reason || "");
+  const ok = Number(cut) > 0 && Number(cut) <= 100 && Number(by) > baseYear;
+  return (
+    <div className="fix-body">
+      <p className="muted-p">A target lets the report show progress. This report’s year is used as the base year, so the target is measured from its total.</p>
+      <div className="fix-grid">
+        <label className="fix-field">Base year<input value={baseYear} disabled /></label>
+        <label className="fix-field">Cut emissions by<span className="unit-input"><input inputMode="decimal" placeholder="e.g. 40" value={cut} onChange={(e) => setCut(e.target.value)} /><i>%</i></span></label>
+        <label className="fix-field">By the year<input inputMode="numeric" placeholder="e.g. 2030" value={by} onChange={(e) => setBy(e.target.value)} /></label>
+      </div>
+      <label className="fix-field">Where it comes from (optional)<input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. agreed by the board, March 2026" /></label>
+      <button className="btn primary" disabled={busy || !ok} onClick={() => onDecide([{ type: "target", base_year: baseYear, cut: Number(cut) / 100, by_year: Number(by), ...(reason.trim() ? { reason: reason.trim() } : {}) }])}>Set target</button>
+    </div>
+  );
+}
+
 function Decisions({ memory, onForget, onClose }: { memory: Feedback[]; onForget: (i: number) => void; onClose: () => void }) {
   useEffect(() => {
     const k = (x: KeyboardEvent) => x.key === "Escape" && onClose();
@@ -791,7 +964,11 @@ function Decisions({ memory, onForget, onClose }: { memory: Feedback[]; onForget
   );
 }
 
-function DisclosureView({ d, ev, open, actions, p }: { d: Disclosure; ev: Record<string, Evidence>; open: (o: any) => void; actions: Action[]; p: any }) {
+function DisclosureView({ d, ev, open, actions, p, total, onFix }: {
+  d: Disclosure; ev: Record<string, Evidence>; open: (o: any) => void; actions: Action[]; p: any; total: number; onFix: (id: Need["id"]) => void;
+}) {
+  const done = d.needs.filter((n) => n.done).length;
+  const first = d.needs.find((n) => !n.done);
   const planned = actions.filter((a) => a.selected && a.type !== "tariff").sort((a, b) => b.tonnes - a.tonnes);
   const tariffs = actions.filter((a) => a.selected && a.type === "tariff");
   const kpis: [string, string][] = [["Scope 1", "t:scope1"], ["Scope 2", "t:scope2"], ["Total", "t:total"], ["Per m²", "int:total"]];
@@ -808,15 +985,33 @@ function DisclosureView({ d, ev, open, actions, p }: { d: Disclosure; ev: Record
         <div className="kpi"><small>From bills</small><b>{Math.round(d.measured_share * 100)}%</b><small>of readings, unchanged</small></div>
       </div>
 
-      <div className="needs">
-        <b>Before publishing</b>
-        <ul>{d.needs.map((n, i) => <li key={i}>{n}</li>)}</ul>
+      <div className={`needs no-print ${d.ready ? "ready" : ""}`}>
+        <div className="needs-head">
+          <b>{d.ready ? "✓ Ready to publish" : "Before publishing"}</b>
+          <span className="needs-count">{done} of {d.needs.length} done</span>
+          <span className="grow" />
+          {first && <button className="btn primary small" onClick={() => onFix(first.id)}>{done ? "Continue" : "Start"} →</button>}
+        </div>
+        <div className="needs-bar"><i style={{ width: `${(done / d.needs.length) * 100}%` }} /></div>
+        <ul>
+          {d.needs.map((n) => (
+            <li key={n.id} className={n.done ? "done" : ""}>
+              <span className="tick">{n.done ? "✓" : ""}</span>
+              <span className="nt">{n.title}</span>
+              <button className="link" onClick={() => onFix(n.id)}>{n.done ? "Change" : `${n.action} →`}</button>
+            </li>
+          ))}
+        </ul>
       </div>
 
       {d.sections.map((sec) => (
         <div key={sec.id} className="dsec">
           <h4>{sec.title}</h4>
           {sec.text && <p>{sec.text}</p>}
+          {sec.id === "target" && d.target && (() => {
+            const need = total * d.target.cut, share = need ? p.tonnes / need : 0;
+            return <p className="progress-note">This plan cuts {num(p.tonnes)} t of the {num(need)} t needed: <b>{Math.round(share * 100)}% of the way</b> to the target.</p>;
+          })()}
           {sec.rows && (
             <table>
               {sec.rows.some((r) => r.cols) && <thead><tr><th></th>{sec.rows.find((r) => r.cols)!.cols!.map((c) => <th key={c} className="r">{c}</th>)}</tr></thead>}
