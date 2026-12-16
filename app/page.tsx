@@ -1340,7 +1340,25 @@ function Drawer({ open, ev, onOpen, onClose }: { open: { ev?: string; source?: S
 
 /* ───────────────────────── Ask and Also found ───────────────────────── */
 
-const SUGGEST = ["Where should we start, and why?", "Which site should we worry about most, across everything?", "What’s still estimated, and who can confirm it?", "What did we leave out of the figures?"];
+// Suggested questions come from this report: its own sites, actions, estimates and items. Rules, so they're instant.
+function suggestions(res: Result): string[] {
+  const tot = (n: string) => { const b = res.baseline.sites?.[n]; return b ? (b.electricity?.t || 0) + (b.gas?.t || 0) : 0; };
+  const names = res.sites.map((s) => s.name);
+  const biggest = names.length > 1 ? names.reduce((a, b) => (tot(b) > tot(a) ? b : a)) : null;
+  const acts = res.scenario.actions.filter((a) => a.selected && a.type !== "tariff");
+  const top = acts.length ? acts.reduce((a, b) => (b.npv > a.npv ? b : a)) : null;
+  const est = res.issues.find((i) => i.key && !i.resolved && ["estimated", "filled"].includes(i.level));
+  const item = (res.found || []).find((c) => c.status !== "dismiss");
+  const qs = [
+    biggest && `Why does ${biggest} emit the most?`,
+    est?.key && (est.key.month ? `How sure are we about ${est.key.site}’s ${MONTH_LONG[est.key.month - 1]} ${est.key.fuel}?` : `How sure are we about ${est.key.site}’s ${est.key.fuel} estimate?`),
+    item && `What should we do about ${item.category.toLowerCase()} ${item.sites.length === 1 ? `at ${item.sites[0]}` : "across our sites"}?`,
+    top && `Is ${top.name} at ${top.site} worth ${gbp(top.capex)}?`,
+    !res.disclosure?.ready && "What do we still need before we can publish?",
+    "Where should we start, and why?",
+  ].filter(Boolean) as string[];
+  return qs.slice(0, 4);
+}
 
 function AskBox({ report, memory, openRef, refLabel }: { report: Report; memory: Feedback[]; openRef: (r: string) => void; refLabel: (r: string) => string }) {
   const [q, setQ] = useState("");
@@ -1363,7 +1381,7 @@ function AskBox({ report, memory, openRef, refLabel }: { report: Report; memory:
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask anything about this report: answers come only from its data, with sources" aria-label="Ask a question about this report" />
         <button className="btn small primary" disabled={busy || !q.trim()}>{busy ? "Thinking…" : "Ask"}</button>
       </form>
-      {!a && !busy && <div className="ask-sugg">{SUGGEST.map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>}
+      {!a && !busy && <div className="ask-sugg">{suggestions(report.result).map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>}
       {busy && <div className="hint reading"><span className="spin" />Reading the report…</div>}
       {err && <div className="alert">{err}</div>}
       {a && !busy && (
