@@ -146,6 +146,17 @@ except MissingInput as e:
     said = "sites" in str(e) and "bill" in str(e)
 check("nothing usable: explains what to add instead of failing", said)
 
+print("Mixing files from different sources")
+mix = run({"sites.csv": "Site,Floor area (m2),Type\nBristol Studio,900,Office\n",
+           "export.csv": "Site,Period,Fuel,Usage\nBristol Studio,2025-01,Electricity,6100\nBristol Studio,2025-02,Electricity,6200\n",
+           "bill.pdf": "Site,Period,Fuel,Usage,Unit,Cost (£),Notes\n\"Bristol Studio, 4 Harbour Row\",2025-02,electricity,6150,kWh,,1/3 of a 3-month bill\n"
+                       "Leeds Depot,2025-04,electricity,22940,kWh,5987,page 1\n"}, [])
+feb = mix["baseline"]["sites"]["Bristol Studio"]["electricity"]
+check("a site written with its address is matched", not any("unknown site" in i["text"] for i in mix["issues"]))
+check("the same month in two files is counted once, and said", feb["months"] == 2 and round(feb["kwh"]) == (6100 + 6200) * 6 and any("in two files" in i["text"] for i in mix["issues"]))
+check("a billed site missing from the sites list is added, not dropped", "Leeds Depot" in [x["name"] for x in mix["sites"]])
+check("a short year is flagged as rough", any("only 1 month" in i["text"] for i in mix["issues"]))
+
 print("Team storage")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 import store  # noqa: E402

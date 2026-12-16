@@ -20,7 +20,7 @@ PROMPT = (
     "You read UK business energy documents: supplier bills, meter readings, usage exports, and lists of "
     "buildings. Reply as JSON: "
     '{"kind":"bills"|"sites"|"both"|"notes"|"none","reason":"one sentence on what the document is",'
-    '"bills":[{"site":"site or supply address as written","period_end":"YYYY-MM","months":number of months the bill covers,'
+    '"bills":[{"site":"the site’s short name, e.g. the building name, without the street address","period_end":"YYYY-MM","months":number of months the bill covers,'
     '"fuel":"electricity"|"gas","kwh":number or null,"cost_gbp":number or null,"page":number}],'
     '"sites":[{"site":"name","type":"Office"|"Warehouse"|"Other","floor_area_m2":number or null,"heating":"","lighting":"",'
     '"tenure":"Owned"|"Leased"|"","roof_m2":number or null,"page":number}],'

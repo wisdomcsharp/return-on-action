@@ -70,6 +70,10 @@ def _expand(name: str) -> str:
 def canonical_site(raw: str, sites: List[str]) -> Tuple[Optional[str], float]:
     """Match a messy site label ('LDS warehouse', 'london hq ') to a known site."""
     s = _expand(raw)
+    # A site written with its address ("Bristol Studio, 4 Harbour Row, Bristol") is still that site.
+    for site in sorted(sites, key=len, reverse=True):
+        if len(site) > 3 and re.match(rf"{re.escape(_expand(site))}\b", s):
+            return site, 1.0
     best, score = None, 0.0
     for site in sites:
         r = difflib.SequenceMatcher(None, s, _expand(site)).ratio()

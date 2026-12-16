@@ -16,7 +16,7 @@ from typing import Any, Dict, List, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from . import llm
-from .clean import MONTH_NAMES, canonical_site, classify, clean_bills, extract_readings_offline, read_csv, unit_prices
+from .clean import MONTH_NAMES, _expand, canonical_site, classify, clean_bills, extract_readings_offline, read_csv, unit_prices
 from .finance import simulate
 from .reference import NEXT_STEPS, ACTIONS, DEFAULT_ASSUMPTIONS, FACTORS
 
@@ -80,7 +80,7 @@ def _sites_from_bills(bill_files) -> List[str]:
                 match = canonical_site(raw, list(groups))[0]
                 groups.setdefault(match or raw, []).append(raw)
     # Name each site by its most common spelling, preferring one that isn't all capitals.
-    return [max(set(v), key=lambda n: (not n.isupper(), v.count(n))) for v in groups.values()]
+    return [max(set(v), key=lambda n: (not n.isupper(), _expand(n) == " ".join(n.lower().split()), v.count(n))) for v in groups.values()]
 
 
 def ingest(state: State) -> State:
@@ -104,9 +104,36 @@ def ingest(state: State) -> State:
                        "text": f"No sites list, so I took {len(sites)} site{'s' if len(sites) != 1 else ''} from the bills. "
                                "Add a sites list with floor area, heating, lighting and whether you own each site to get "
                                "lighting, heating and solar actions."})
+    # Bills for a site that isn't on the sites list: add the site rather than drop its bills.
+    known = [s["name"] for s in sites]
+    for n in _sites_from_bills(bill_files):
+        if not canonical_site(n, known)[0]:
+            sites.append({"name": n, "type": _site_type(n), "area": 0.0, "heating": "", "lighting": "", "tenure": "", "roof": 0.0,
+                          "notes": "", "annual": {}, "row": None})
+            known.append(n)
+            if site_files:
+                issues.append({"level": "missing", "source": {"file": next(iter(bill_files))},
+                               "text": f"{n}: in the bills but not on the sites list, so it was added. Add its floor area, heating and lighting to the sites list."})
     names = [s["name"] for s in sites]
     records, more = clean_bills(bill_files, names)
     issues += more
+
+    # The same month in two files (a monthly export and a quarterly PDF, say): keep one, and say which.
+    def _rank(r):  # a monthly figure beats one split from a longer bill; a figure from a bill beats an estimate
+        return (r["confidence"], "of a" not in (r.get("note") or ""))
+    best: Dict[Any, Dict[str, Any]] = {}
+    for r in records:
+        k = (r["site"], r["year"], r["month"], r["fuel"])
+        if k not in best or _rank(r) > _rank(best[k]):
+            best[k] = r
+    for r in records:
+        k = (r["site"], r["year"], r["month"], r["fuel"])
+        if best[k] is not r and r["source"]["file"] != best[k]["source"]["file"]:
+            keep = best[k]
+            issues.append({"level": "fixed", "source": r["source"],
+                           "text": f"{r['site']}, {MONTH_NAMES[r['month']-1]} {r['fuel']}: in two files ({keep['source']['file']} "
+                                   f"{(keep['kwh'] or 0):,.0f} kWh, {r['source']['file']} {(r['kwh'] or 0):,.0f} kWh); used {keep['source']['file']}"})
+    records = [r for r in records if best[(r["site"], r["year"], r["month"], r["fuel"])] is r]
     for f in unknown:
         issues.append({"level": "error", "text": f"{f}: not a sites list or a bill export I recognise, skipped", "source": {"file": f}})
 
@@ -237,6 +264,13 @@ def footprint(state: State) -> State:
             months = len({r["month"] for _, r in recs})
             kwh = sum(r["kwh"] for _, r in recs) * (12 / months if months else 0)
             conf = min([r["confidence"] for _, r in recs] or [1.0])
+            if 0 < months < 6:
+                conf = min(conf, 0.6)
+                state["issues"].append({"level": "estimated", "source": recs[0][1]["source"],
+                    "text": f"{s['name']}, {fuel}: only {months} month{'s' if months != 1 else ''} of bills, scaled up to a year ({sum(r['kwh'] for _, r in recs) * 12 / months:,.0f} kWh). "
+                            + ("Heating use changes a lot by season, so" if fuel == "gas" else "So") + " treat it as rough until you add the other months.",
+                    "ask": {"to": "Energy supplier or bill payer",
+                            "text": f"Hi, could you send the last 12 months of {fuel} bills for {s['name']}? We only have {months} so far, and need the full year for our emissions report. Thanks."}})
             kid = _ev(state, f"kwh:{s['name']}:{fuel}", f"{s['name']} annual {fuel}", round(kwh), "kWh",
                       f"Sum of {months} monthly readings" + ("" if months == 12 else f" × 12/{months} (annualised)"),
                       inputs=[f"rec:{i}" for i, _ in recs], confidence=conf)

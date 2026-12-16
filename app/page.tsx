@@ -538,7 +538,9 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
       {view === "plan" && (
         <section className="card">
           <Assumptions assume={assume} meta={meta} bills={result.baseline.prices} used={p.capex} onChange={(a) => replan(a)} />
-          <div className="hint-row">Tick or untick any action. The plan updates instantly. Click a name for the reasoning.</div>
+          {result.scenario.actions.length === 0 ? (
+            <div className="hint">No actions yet: there isn’t enough about the sites to size any. Add a sites list with floor area, heating, lighting and whether you own each site, or more months of bills, under <button className="link" onClick={() => setView("data")}>Your data</button>, then rebuild.</div>
+          ) : <div className="hint-row">Tick or untick any action. The plan updates instantly. Click a name for the reasoning.</div>}
           <div className="list">
             {[...result.scenario.actions].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id)).map((a) => (
               <ActionRow key={a.id} a={a} who={who} setWho={setWho} colour={siteColour(a.site)} max={Math.max(...result.scenario.actions.map((x) => Math.abs(x.npv)))}
@@ -1003,7 +1005,8 @@ function FixReadings({ issues, busy, onDecide }: { issues: Issue[]; busy: boolea
               <div className="fi-done">✓ {i.resolved.how === "corrected" ? "Corrected" : "Confirmed"} by {i.resolved.by}
                 <button className="link" onClick={() => setVals({ ...vals, [k]: String(i.resolved?.kwh ?? i.kwh ?? "") })}>Change</button></div>
             ) : null}
-            {(!i.resolved || vals[k] !== undefined) && (
+            {!i.key && i.ask && <div className="fi-actions"><button className="link" onClick={() => setAsking(asking === k ? null : k)}>{asking === k ? "Hide message" : "Ask for the bills"}</button><small>Then add them under “Your data” and rebuild.</small></div>}
+            {i.key && (!i.resolved || vals[k] !== undefined) && (
               <div className="fi-actions">
                 {!i.resolved && <button className="btn small" disabled={busy} onClick={() => save()}>{i.key?.month === 0 ? "Keep the estimate" : "Looks right"}</button>}
                 <span className="unit-input"><input inputMode="decimal" placeholder={i.key?.month === 0 ? "Actual kWh for the year" : "Correct figure"} value={vals[k] ?? ""} onChange={(e) => setVals((v) => ({ ...v, [k]: e.target.value }))} /><i>kWh</i></span>
