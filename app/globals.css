@@ -487,3 +487,9 @@ button.file:hover { border-color: var(--accent); color: var(--accent-deep); }
 .rebuild { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-top: 10px; border-radius: 12px; background: var(--accent-soft, #fbeee6); font-size: 13.5px; }
 .rebuild span { flex: 1; }
 .ico.missing { background: var(--bg); color: var(--muted); }
+
+.hint.reading { display: flex; align-items: center; gap: 10px; }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: ai-spin-r 0.8s linear infinite; flex: none; }
+@keyframes ai-spin-r { to { transform: rotate(360deg); } }
+.read-notes { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.read-notes li::before { content: "↳ "; color: var(--faint); }

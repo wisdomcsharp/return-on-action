@@ -44,11 +44,13 @@ def classify(files: Dict[str, str]):
     """Sort uploaded files by what is in them, not by name: sites list, bills, or free-text notes."""
     sites, bills, notes, unknown = [], {}, {}, []
     for name, text in files.items():
-        if not name.lower().endswith(".csv"):
+        # Sort by content: files read from PDFs, images or Excel keep their own name but hold CSV rows.
+        first = text.lstrip("\ufeff").split("\n", 1)[0]
+        rows = read_csv(text) if text.strip() and first.count(",") >= 1 else []
+        head = set(rows[0].keys()) if rows else set()
+        if not name.lower().endswith(".csv") and "Site" not in head:
             notes[name] = text
             continue
-        rows = read_csv(text) if text.strip() else []
-        head = set(rows[0].keys()) if rows else set()
         if "Site" in head and "Period" in head and head & {"Usage", "Cost (£)"}:
             bills[name] = text
         elif "Site" in head and head & {"Floor area (m2)", "Type", "Heating", "Lighting", "Tenure", "Annual electricity (kWh)", "Annual gas (kWh)"}:

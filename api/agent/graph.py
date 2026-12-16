@@ -110,6 +110,9 @@ def ingest(state: State) -> State:
     for f in unknown:
         issues.append({"level": "error", "text": f"{f}: not a sites list or a bill export I recognise, skipped", "source": {"file": f}})
 
+    if not records and not sites:
+        raise MissingInput("I found site names but no energy use and no floor areas, so there is nothing to build a footprint from. "
+                           "Add a bill export, or floor areas for your sites.")
     # Sites with no bills: use an annual figure from the sites list, or else a benchmark for the floor area.
     years = [r["year"] for r in records]
     year = max(set(years), key=years.count) if years else 2025
@@ -181,6 +184,10 @@ def ingest(state: State) -> State:
                                               if conf < 0.7 else "Could you send the supplier's bill for that month so we have it on file? ")
                                            + "It goes into our emissions report. Thanks."}})
 
+    if not records:
+        bad = [i["text"] for i in issues if i["level"] == "error"][:3]
+        raise MissingInput("None of the files gave any energy use, and no site has a floor area to estimate from"
+                           + (": " + "; ".join(bad) if bad else "") + ". Add a bill export, or floor areas for your sites.")
     # Readings a person has confirmed or corrected (from the disclosure checklist) override what was inferred.
     for fb in state.get("feedback") or []:
         if fb.get("type") != "reading":

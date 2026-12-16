@@ -115,6 +115,19 @@ def store_memory(request: Request, memory: list = Body(...)):
     return {"ok": True}
 
 
+@app.post("/api/extract")
+def extract_file(body: dict = Body(...)):
+    """Read a PDF, image or Excel file into bill or site rows (once, on upload)."""
+    from agent.extract import extract
+    if len(body.get("data", "")) > 6_000_000:
+        raise HTTPException(413, "That file is too large to read here (over about 4 MB). Split it, or export it as CSV.")
+    try:
+        return extract(str(body.get("name", "file")), str(body.get("data", "")), str(body.get("type", "")))
+    except Exception as e:
+        print(f"[extract] {body.get('name')}: {e}")
+        return {"files": {}, "mode": "none", "note": f"{body.get('name')} couldn't be opened. Is it a valid file?"}
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True, "ai": llm.enabled(), "model": llm.model() if llm.enabled() else None}

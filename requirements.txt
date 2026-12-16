@@ -3,3 +3,6 @@ langgraph>=0.2
 openai>=1.40
 pydantic>=2
 psycopg2-binary>=2.9
+pypdfium2>=4.30
+openpyxl>=3.1
+pillow>=10

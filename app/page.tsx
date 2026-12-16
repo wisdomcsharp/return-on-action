@@ -291,14 +291,44 @@ function List({ reports, decisions, shared, onDelete }: { reports: Report[]; dec
 
 /* ───────────────────────── Create: drop files, get a report ───────────────────────── */
 
-const NOTE_EXT = /\.(txt|md|eml)$/i;
 function kindOf(name: string, text: string): { label: string; cls: string } {
-  if (NOTE_EXT.test(name)) return { label: "Notes", cls: "notes" };
-  if (!/\.csv$/i.test(name)) return { label: "Not supported", cls: "bad" };
+  const first = (text.split(/\r?\n/)[0] || "").toLowerCase();
+  const csvLike = /\.csv$/i.test(name) || (first.split(",").length > 2 && /site|location|building|property|premises/.test(first));
+  if (!csvLike) return { label: "Notes", cls: "notes" };
   const head = (text.split(/\r?\n/)[0] || "").toLowerCase();
   if (/floor area|\barea\b|gia|sqm/.test(head)) return { label: "Sites list", cls: "sites" };
   if (/site|location|building|property/.test(head) && /usage|consumption|kwh|cost|amount|charge/.test(head)) return { label: "Bills", cls: "bills" };
   return { label: "Not recognised", cls: "bad" };
+}
+
+// Plain text is read in the browser. PDFs, images and Excel are read once by the agent (the AI for scans
+// and photos) into the same rows a CSV would give; the report keeps what was read, not the original.
+const TEXT_EXT = /\.(csv|txt|md|eml|tsv)$/i;
+const ACCEPT = ".csv,.tsv,.txt,.md,.eml,.pdf,.xlsx,.xlsm,.png,.jpg,.jpeg,.webp,.gif,.heic";
+async function shrinkImage(f: File): Promise<string> {
+  try {
+    const bmp = await createImageBitmap(f);
+    const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.85);
+  } catch { return await asDataUrl(f); }
+}
+const asDataUrl = (f: File) => new Promise<string>((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = no; r.readAsDataURL(f); });
+async function readUploads(list: File[], status: (s: string) => void): Promise<{ files: Record<string, string>; notes: string[] }> {
+  const files: Record<string, string> = {}, notes: string[] = [];
+  for (const f of list) {
+    if (TEXT_EXT.test(f.name)) { files[f.name] = await f.text(); continue; }
+    status(`Reading ${f.name}…`);
+    try {
+      const isImg = f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|heic)$/i.test(f.name);
+      const data = isImg ? await shrinkImage(f) : await asDataUrl(f);
+      const r = await post("/api/extract", { name: f.name, type: isImg ? "image/jpeg" : f.type, data });
+      Object.assign(files, r.files); notes.push(r.note);
+    } catch (e: any) { notes.push(`${f.name}: ${e.message || e}`); }
+  }
+  status("");
+  return { files, notes };
 }
 
 function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record<string, string>) => Promise<void>; onCancel: () => void }) {
@@ -309,9 +339,12 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
 
+  const [reading, setReading] = useState("");
+  const [readNotes, setReadNotes] = useState<string[]>([]);
   const add = async (list: FileList | File[]) => {
-    const read = await Promise.all(Array.from(list).map(async (f) => [f.name, await f.text()] as const));
-    setFiles((prev) => ({ ...prev, ...Object.fromEntries(read) })); setError("");
+    setError("");
+    const r = await readUploads(Array.from(list), setReading);
+    setFiles((prev) => ({ ...prev, ...r.files })); setReadNotes((n) => [...n, ...r.notes]);
   };
   const useSample = async () => { const d = await (await fetch("/api/sample")).json(); setFiles(d.files); setName("Sample company · 3 UK sites"); };
 
@@ -355,8 +388,8 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
       >
         <div className="drop-icon">↑</div>
         <b>Drag files here, or click to choose</b>
-        <small>Whatever you have: bill exports, a list of sites, notes or emails. Anything missing is estimated and flagged.</small>
-        <input ref={input} type="file" multiple accept=".csv,.txt,.md,.eml" hidden onChange={(e) => e.target.files && add(e.target.files)} />
+        <small>Whatever you have: bill exports (CSV or Excel), PDF bills, photos of bills, a list of sites, notes or emails. Anything missing is estimated and flagged.</small>
+        <input ref={input} type="file" multiple accept={ACCEPT} hidden onChange={(e) => e.target.files && add(e.target.files)} />
       </div>
 
       {entries.length > 0 && (
@@ -375,6 +408,8 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
         </div>
       )}
 
+      {reading && <div className="hint reading"><span className="spin" />{reading}</div>}
+      {readNotes.length > 0 && <ul className="read-notes">{readNotes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
       {entries.length > 0 && !kinds.includes("sites") && kinds.includes("bills") && <div className="hint">No sites list? That’s fine: the sites are taken from the bills. Add floor areas and heating later to get more actions.</div>}
       {entries.length > 0 && !kinds.includes("bills") && kinds.includes("sites") && <div className="hint">No bills? That’s fine: energy is estimated from UK benchmarks for each site’s size, and flagged so you can replace it later.</div>}
       {error && <div className="alert">{error}</div>}
@@ -384,7 +419,7 @@ function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record
         <div className="row">
           <button className="btn" onClick={onCancel}>Cancel</button>
           <button className="btn" onClick={useSample}>{entries.length ? "Use sample files instead" : "Try with sample files"}</button>
-          <button className="btn primary" disabled={entries.length === 0} onClick={run}>Create report →</button>
+          <button className="btn primary" disabled={entries.length === 0 || !!reading} onClick={run}>Create report →</button>
         </div>
       </div>
     </div>
@@ -445,6 +480,8 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
   // Revising the data: add or remove files, then rebuild the report from them.
   const [draftFiles, setDraftFiles] = useState<Record<string, string>>(report.files);
   const [rebuildError, setRebuildError] = useState("");
+  const [reading, setReading] = useState("");
+  const [readNotes, setReadNotes] = useState<string[]>([]);
   const addInput = useRef<HTMLInputElement>(null);
   useEffect(() => { setDraftFiles(report.files); }, [report.id]);
   const filesChanged = JSON.stringify(Object.keys(draftFiles).sort().map((f) => [f, draftFiles[f]])) !== JSON.stringify(Object.keys(report.files).sort().map((f) => [f, report.files[f]]));
@@ -453,6 +490,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
     try {
       const r: Result = await post("/api/analyse", { files: draftFiles, feedback: memory, assumptions: pick(assume) });
       onChange({ ...latest.current, files: draftFiles, result: r, assume: r.assumptions, pins: { include: [], exclude: [] } });
+      setReadNotes([]);
     } catch (e: any) { setRebuildError(e.message || String(e)); }
     finally { setBusy(false); }
   };
@@ -581,17 +619,19 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
             ))}
             {Object.keys(report.files).filter((f) => !(f in draftFiles)).map((f) => <span key={f} className="file-chip gone"><s>{f}</s></span>)}
             <button className="btn small" disabled={busy} onClick={() => addInput.current?.click()}>+ Add files</button>
-            <input ref={addInput} type="file" multiple accept=".csv,.txt,.md,.eml" hidden onChange={async (e) => {
+            <input ref={addInput} type="file" multiple accept={ACCEPT} hidden onChange={async (e) => {
               const list = Array.from(e.target.files || []); e.target.value = "";
-              const read = await Promise.all(list.map(async (f) => [f.name, await f.text()] as const));
-              setDraftFiles((d) => ({ ...d, ...Object.fromEntries(read) }));
+              const r = await readUploads(list, setReading);
+              setDraftFiles((d) => ({ ...d, ...r.files })); setReadNotes(r.notes);
             }} />
           </div>
+          {reading && <div className="hint reading"><span className="spin" />{reading}</div>}
+          {readNotes.length > 0 && <ul className="read-notes">{readNotes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
           {filesChanged && (
             <div className="rebuild">
               <span>{Object.keys(draftFiles).length ? "Files changed. Rebuild the report from these files? Your decisions and settings are kept." : "Add at least one file to rebuild the report."}</span>
               <button className="btn small" disabled={busy} onClick={() => { setDraftFiles(report.files); setRebuildError(""); }}>Undo</button>
-              <button className="btn small primary" disabled={busy || !Object.keys(draftFiles).length} onClick={rebuild}>{busy ? "Rebuilding…" : "Rebuild report"}</button>
+              <button className="btn small primary" disabled={busy || !!reading || !Object.keys(draftFiles).length} onClick={rebuild}>{busy ? "Rebuilding…" : "Rebuild report"}</button>
             </div>
           )}
           {rebuildError && <div className="alert">{rebuildError}</div>}
