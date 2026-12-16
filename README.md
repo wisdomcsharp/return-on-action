@@ -140,8 +140,8 @@ Each company is its own space: its reports, its decisions and one picture of the
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="The sample company's home page: its reports on the left and What we know beside them: 303 tCO2e a year, 3 sites, 10 suppliers, sites with their emissions by year, and the largest suppliers" width="92%">
-  <br><sub><b>A company's home.</b> Its reports on the left. Beside them, what we know: emissions, sites over time, suppliers, who owns what, who decided and the methods used. New reports start from it.</sub>
+  <img src="docs/screenshots/home.png" alt="The sample company's home page: its reports on the left and What we know beside them, with sites and their emissions by year, and the largest suppliers" width="92%">
+  <br><sub><b>A company's home.</b> Its reports on the left. Beside them, what we know, one fold-out per topic: sites over time, suppliers, who owns what, who decided, the methods used and the history. New reports start from it.</sub>
 </p>
 
 <br>

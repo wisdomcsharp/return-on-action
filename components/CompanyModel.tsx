@@ -18,32 +18,18 @@ function Section({ title, note, count, open, children }: { title: string; note?:
   );
 }
 
-// Beside the reports every section is listed; above them, on narrower screens, they fold behind one line.
-function Wrap({ wide, label, children }: { wide: boolean; label: string; children: React.ReactNode }) {
-  if (wide) return <>{children}</>;
-  return <details className="mmore"><summary><span>More</span><small>{label}</small></summary>{children}</details>;
-}
-
 export function CompanyModel({ m, name }: { m: Model | null; name: string }) {
-  // Wide screens show the main sections open beside the reports; phones start with just the figures.
+  // Wide screens open the main sections beside the reports; narrower screens start with every section folded.
   const [wide, setWide] = useState(true);
   useEffect(() => { setWide(window.matchMedia("(min-width: 1100px)").matches); }, []);
   if (!m || !m.reports) return <aside className="card model model-wait"><h3 className="h">What we know</h3><p className="muted-p">Building the picture of {name}…</p></aside>;
   const people = m.people.filter((p) => p.decisions + p.signoffs + p.answers);
-  const latest = m.sites.reduce((t, s) => t + (s.history[s.history.length - 1]?.t || 0), 0);
   return (
     <aside className="card model" aria-label={`What we know about ${name}`}>
       <div className="model-head">
         <h3 className="h">What we know</h3>
         <p className="muted-p">One picture of {name}, built from {m.reports} report{m.reports === 1 ? "" : "s"} and {m.decisions.total} decision{m.decisions.total === 1 ? "" : "s"}. New reports start from it.</p>
       </div>
-      <div className="model-stats">
-        {([[`${num(latest, 0)} t`, "CO2e a year, latest", m.periods.map(short).join(", ")], [m.sites.length, "sites", ""], [m.suppliers.length, "suppliers", ""],
-          [people.length, "people who decided", ""], [m.documents.length, "documents", ""], [m.decisions.total, "decisions", ""]] as [number | string, string, string][]).map(([n, l, t]) => (
-          <div key={l} title={t}><b>{n}</b><small>{l}</small></div>
-        ))}
-      </div>
-      <Wrap wide={wide} label={`Sites, suppliers, owners${people.length ? ", people" : ""}, methods and history`}>
       <Section title="Sites" count={m.sites.length} note="tCO2e a year, Scope 1 + 2" open={wide}>
         {m.sites.map((s) => (
           <div key={s.name} className="mrow">
@@ -79,7 +65,6 @@ export function CompanyModel({ m, name }: { m: Model | null; name: string }) {
           <li key={i}><span className="so-when">{e.at ? day(e.at) : ""}</span><span><b>{e.what}</b>{e.detail && <small>{e.detail}</small>}</span></li>
         ))}</ol>
       </Section>}
-      </Wrap>
     </aside>
   );
 }

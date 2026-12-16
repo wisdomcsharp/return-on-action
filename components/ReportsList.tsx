@@ -36,12 +36,9 @@ export function List({ company, reports, decisions, shared, model, onDelete, onR
             if (confirm(`Delete “${company.name}” and its ${reports.length} report${reports.length === 1 ? "" : "s"} and decisions? This can’t be undone.`)) onDeleteCompany();
           }}>Delete company</button>}
         </div>
-        <p className="lede">Each report turns a pile of bills and notes into a costed plan and a board-ready case. Reports, decisions and what we know stay inside this company.</p>
         <p className={`saveline ${shared ? "on" : ""}`}><i />{shared ? "Shared with your team: everyone who signs in sees the same companies, reports and decisions." : "Saved in this browser."}</p>
-        {decisions > 0 && <p className="memline"><i />Every report here uses the {decisions} decision{decisions === 1 ? "" : "s"} your team has recorded for {company.name}: quotes, corrected figures and actions ruled out.</p>}
       </div>
       <div className={`home-grid ${reports.length ? "" : "solo"}`}>
-      {reports.length > 0 && <CompanyModel m={model} name={company.name} />}
       <div className="home-main">
       {!reports.length && (
         <div className="co-empty">
@@ -74,6 +71,7 @@ export function List({ company, reports, decisions, shared, model, onDelete, onR
         {reports.length > 0 && <button className="rrow add" onClick={() => go("#/new")}>+ Create report</button>}
       </div>
       </div>
+      {reports.length > 0 && <CompanyModel m={model} name={company.name} />}
       </div>
     </div>
   );
