@@ -4,6 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Fragment, useEffect, useRef, useState } from "react";
 import { go, pick, post } from "../lib/api";
+import { downloadPdf } from "../lib/pdf";
 import { ELEC, GAS, gbp, gbpk, memLabel, NAME_KEY, num, sameSubject, SITE_COLOURS, STEP_NAMES } from "../lib/format";
 import type { Action, Disclosure, Feedback, Found, Frameworks, FwReq, Meta, Need, Pins, Report, Result, Source, View } from "../lib/types";
 import { AskBox } from "./Ask";
@@ -21,6 +22,38 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
   const [open, setOpen] = useState<{ ev?: string; source?: Source; title?: string } | null>(null);
   const [doc, setDoc] = useState<"board" | "disclosure">("board");
   const [openAct, setOpenAct] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+
+  /** Downloads the Board case and the Disclosure draft as one PDF file. */
+  async function exportPdf() {
+    if (pdfBusy) return;
+    setPdfBusy(true);
+    const was = { view, doc, openAct };
+    const settle = () => new Promise((r) => setTimeout(r, 120));
+    try {
+      setOpenAct(null); setView("report"); setDoc("board"); await settle();
+      const board = document.querySelector<HTMLElement>(".report:not(.disclosure)")?.cloneNode(true) as HTMLElement | undefined;
+      setDoc("disclosure"); await settle();
+      const disclosure = document.querySelector<HTMLElement>(".report.disclosure")?.cloneNode(true) as HTMLElement | undefined;
+      setView(was.view); setDoc(was.doc); setOpenAct(was.openAct);
+      const name = (report.name || "report").replace(/[^\w\- ]+/g, "").trim().replace(/\s+/g, "-").toLowerCase();
+      await downloadPdf([board, disclosure].filter(Boolean) as HTMLElement[], `${name}.pdf`);
+    } catch (e) {
+      console.error(e);
+      alert("The PDF couldn't be made. Please try again.");
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
+  // The header's Download button asks for the PDF with this event.
+  const exportRef = useRef(exportPdf);
+  exportRef.current = exportPdf;
+  useEffect(() => {
+    const on = () => exportRef.current();
+    window.addEventListener("roa:pdf", on);
+    return () => window.removeEventListener("roa:pdf", on);
+  }, []);
   const [showDecisions, setShowDecisions] = useState(false);
   const [fixing, setFixing] = useState<Need["id"] | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
@@ -354,7 +387,7 @@ export function ReportView({ report, meta, memory, remember, onChange }: { repor
           {result.brief.risks?.length ? <><h4>Risks</h4><ul>{result.brief.risks.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul></> : null}
           <div className="decision">Decision needed: {result.brief.decision}</div>
           <div className="row no-print" style={{ marginTop: 16 }}>
-            <button className="btn primary" onClick={() => window.print()}>Download PDF</button>
+            <button className="btn primary" disabled={pdfBusy} onClick={exportPdf}>{pdfBusy ? "Making PDF…" : "Download PDF"}</button>
             {result.ai && <button className="btn" disabled={busy} onClick={redraft}>Rewrite with AI</button>}
           </div>
         </section>

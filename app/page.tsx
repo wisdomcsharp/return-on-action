@@ -124,7 +124,7 @@ export default function App() {
         {current && <><span className="crumb">/</span><span className="crumb-name">{current.name}</span></>}
         <div className="grow" />
         {current
-          ? <button className="btn primary" onClick={() => { (document.querySelector('[data-view="report"]') as HTMLElement)?.click(); setTimeout(() => window.print(), 80); }}>Download report</button>
+          ? <button className="btn primary" onClick={() => window.dispatchEvent(new Event("roa:pdf"))}>Download report</button>
           : route.page === "list" && <button className="btn primary" onClick={() => go("#/new")}>+ Create report</button>}
       </header>
 
