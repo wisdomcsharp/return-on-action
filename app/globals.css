@@ -682,3 +682,65 @@ input::placeholder, textarea::placeholder { color: #8d8a84; }
 .aa-steps li { display: grid; grid-template-columns: 16px 1fr; column-gap: 6px; line-height: 1.5; }
 .aa-steps li::before { content: "›"; color: var(--accent); font-weight: 700; grid-row: span 2; }
 .aa-owner { display: block; font-size: 12.5px; color: var(--ink); }
+
+/* ── Phones ─────────────────────────────────────────────────────────────────
+   One block, last in the file, so it wins over the desktop rules above. */
+.wrap, .report, .fix-body, .askbox, .ask-ans { grid-template-columns: minmax(0, 1fr); }  /* a wide child never widens the page */
+.brand { white-space: nowrap; }
+
+@media (max-width: 760px) {
+  /* Header: one line, smaller button */
+  .top { padding: 10px 14px; gap: 8px; }
+  .top .btn.primary { padding: 7px 12px; font-size: 13px; white-space: nowrap; }
+  .wrap { padding: 14px 12px 40px; gap: 14px; }
+
+  /* Action rows: name across the top, the four figures in a row beneath it */
+  .arow-main { grid-template-columns: 30px repeat(4, minmax(0, 1fr)); column-gap: 8px; row-gap: 10px; align-items: start; padding: 12px; }
+  .arow-main .toggle { grid-row: 1; grid-column: 1; }
+  .arow-main .aname { grid-row: 1; grid-column: 2 / -1; min-width: 0; }
+  .arow-main .npv, .arow-main .kv, .arow-main .kv:nth-of-type(2) { display: grid; grid-row: 2; text-align: left; justify-items: start; align-content: start; }
+  .arow-main .npv { grid-column: 2; }
+  .arow-main .kv:nth-of-type(2) { grid-column: 3; }
+  .arow-main .kv:nth-of-type(3) { grid-column: 4; }
+  .arow-main .kv:nth-of-type(4) { grid-column: 5; }
+  .arow-main .npv-track { display: none; }
+  .arow-main .npv span { display: grid; font-weight: 700; font-size: 15px; }
+  .arow-main .npv span small, .arow-main .kv small { font-size: 11.5px; font-weight: 400; color: var(--muted); }
+  .arow-main .kv b { font-size: 15px; }
+  .arow-main .npv span, .arow-main .kv b { white-space: nowrap; }
+  .arow-more { padding: 2px 12px 14px 12px; }
+
+  /* Ask */
+  .ask-sugg button { text-align: left; }
+
+  /* Reports: tabs fill the width; wide tables scroll sideways inside their card */
+  .doc-tabs { width: 100%; box-sizing: border-box; }
+  .doc-tabs button { flex: 1; padding: 8px 6px; }
+  .doc-tabs button small { display: none; }
+  .report { padding: 22px 16px; }
+  .report h2 { font-size: 28px; }
+  .report table:not(.fw-table) { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .report table:not(.fw-table) td, .report table:not(.fw-table) th { white-space: nowrap; }
+
+  /* Frameworks map: each requirement becomes a card */
+  .fw-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fw-head { flex-direction: column; gap: 8px; }
+  .fw-head a { white-space: normal; }
+  .fw-table, .fw-table tbody, .fw-table tr, .fw-table td { display: block; width: 100%; box-sizing: border-box; }
+  .fw-table thead { display: none; }
+  .fw-table tr.fw-row { border-top: 1px solid var(--line); padding: 12px 0 10px; }
+  .fw-table td { padding: 2px 0; border: 0; }
+  .fw-table td small { margin-left: 26px; }
+  .fw-ref { max-width: none; margin-left: 26px; font-size: 12.5px; width: auto !important; }
+  .fw-ref::before { content: "Where it's asked: "; color: var(--faint); }
+  .fw-table td:nth-child(3) { padding-left: 26px; }
+  .fw-act { text-align: left; white-space: normal; padding-left: 26px !important; display: flex !important; flex-wrap: wrap; gap: 6px; padding-top: 8px !important; }
+  .fw-act .btn { margin-left: 0; }
+  .fw-askrow td { padding-left: 0; }
+  .answer-box .row { flex-wrap: wrap; }
+  .answer-box .who { width: 100%; margin-right: 0; }
+
+  /* Side panels take the whole screen */
+  .drawer { width: 100vw; padding: 18px 16px; }
+}
+.os-row > span:last-child, .strength, .arow-main .npv span { white-space: nowrap; }

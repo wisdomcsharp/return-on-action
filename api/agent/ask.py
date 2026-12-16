@@ -66,7 +66,7 @@ PROMPT = (
     "You answer questions about one company's energy and carbon report, for its sustainability lead. Use ONLY the report "
     "JSON you are given. Every fact in it has a ref. Reply as JSON: "
     '{"answer":[{"text":"one sentence","refs":["refs that support it"],"kind":"point"|"step","owner":"who does it, for steps only, else empty"}],'
-    '"gaps":"what the report cannot tell you for this question, or empty"}. '
+    '"gaps":"what the report cannot tell you for this question, in plain English with no refs, or empty"}. '
     "Rules: lead with one or two short point sentences that answer the question. Then, if something needs doing, give each thing "
     "to do as its own step: one short imperative sentence (e.g. \"Agree an emissions target and the year to reach it.\"), with its "
     "owner taken from the report (a role or team named in it), or empty if the report doesn't say. Up to six steps; no step repeats "
@@ -99,7 +99,11 @@ def _clean(out: Any, ctx: Dict[str, Any], decisions: List[Dict]):
         if owner and not all(w in ctx_text for w in re.findall(r"[a-z]{4,}", owner.lower())):
             owner = ""  # an owner the report doesn't name is left blank, not made up
         kept.append({"text": text, "refs": refs[:4], "kind": "step" if step else "point", **({"owner": owner} if owner else {})})
-    return {"answer": kept, "gaps": str(out.get("gaps") or "").strip(), "dropped": dropped}
+    # The gaps note is for people: drop any internal reference codes the model copied into it, e.g. "(fw:scope2, ev:t:total)".
+    gaps = re.sub(r"\s*\((?:\s*(?:ev|action|issue|found|file|fw|decision):[^)]*)\)", "", str(out.get("gaps") or ""))
+    gaps = re.sub(r"\b(?:ev|action|issue|found|file|fw|decision):[\w:.\-]+", "", gaps)
+    gaps = re.sub(r"\s+([,.;])", r"\1", re.sub(r"\s{2,}", " ", gaps)).strip()
+    return {"answer": kept, "gaps": gaps, "dropped": dropped}
 
 
 def _rules(q: str, res: Dict[str, Any], files: List[str]) -> Dict[str, Any]:

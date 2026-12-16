@@ -57,3 +57,8 @@ def test_an_owner_the_report_doesnt_name_is_left_blank(report):
                        {"text": "Confirm the scenario work.", "refs": ["fw:scenario"], "kind": "step", "owner": "Finance Director"}], "gaps": ""}
     c = _clean(fake, context(report, list(sample_files())), [])
     assert "owner" not in c["answer"][0] and c["answer"][1]["owner"] == "Finance Director"
+
+
+def test_internal_reference_codes_never_reach_the_reader(report):
+    c = _clean({"answer": [], "gaps": "It doesn't say who confirms pay (fw:governance, fw:carbon_price)."}, context(report, list(sample_files())), [])
+    assert c["gaps"] == "It doesn't say who confirms pay."
