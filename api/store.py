@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS roa_reports (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (team, id)
 );
+CREATE TABLE IF NOT EXISTS roa_companies (
+    team       TEXT PRIMARY KEY,
+    data       JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS roa_decisions (
     team       TEXT PRIMARY KEY,
     data       JSONB NOT NULL,
@@ -68,7 +73,17 @@ def load(team: str) -> Dict[str, Any]:
         reports = [r[0] for r in cur.fetchall()]
         cur.execute("SELECT data FROM roa_decisions WHERE team = %s", (team,))
         row = cur.fetchone()
-    return {"reports": reports, "memory": row[0] if row else None}
+        cur.execute("SELECT data FROM roa_companies WHERE team = %s", (team,))
+        co = cur.fetchone()
+    return {"reports": reports, "memory": row[0] if row else None, "companies": co[0] if co else None}
+
+
+def save_companies(team: str, companies: List[Dict[str, Any]]) -> None:
+    with _conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO roa_companies (team, data, updated_at) VALUES (%s, %s, now()) "
+            "ON CONFLICT (team) DO UPDATE SET data = EXCLUDED.data, updated_at = now()",
+            (team, json.dumps(companies)))
 
 
 def save_report(team: str, report: Dict[str, Any]) -> None:
@@ -84,7 +99,8 @@ def delete_report(team: str, id: str) -> None:
         cur.execute("DELETE FROM roa_reports WHERE team = %s AND id = %s", (team, id))
 
 
-def save_memory(team: str, memory: List[Dict[str, Any]]) -> None:
+def save_memory(team: str, memory: Any) -> None:
+    """The decision log, one list per company: {company id: [decisions]}."""
     with _conn() as conn, conn.cursor() as cur:
         cur.execute(
             "INSERT INTO roa_decisions (team, data, updated_at) VALUES (%s, %s, now()) "

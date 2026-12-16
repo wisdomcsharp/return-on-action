@@ -111,8 +111,11 @@ export type Disclosure = {
 
 export type Pins = { include: string[]; exclude: string[] };
 
-export type Report = { v?: number; id: string; name: string; created: string; files: Record<string, string>; result: Result; assume: any; pins: Pins;
+export type Report = { v?: number; id: string; company?: string; name: string; created: string; files: Record<string, string>; result: Result; assume: any; pins: Pins;
   feeds?: Feed[]; signoff?: SignOff };
+
+/** A company is a container: its own reports, decisions and company model. */
+export type Company = { id: string; name: string; created: string; sample?: boolean };
 
 export type Meta = { defaults: Record<string, number>; sources: Record<string, { label: string; source: string; url: string }> };
 

@@ -53,7 +53,7 @@ export async function readUploads(list: File[], status: (s: string) => void): Pr
   return { files, notes };
 }
 
-export function Create({ onCreate, onCancel }: { onCreate: (name: string, files: Record<string, string>) => Promise<void>; onCancel: () => void }) {
+export function Create({ company, onCreate, onCancel }: { company?: string; onCreate: (name: string, files: Record<string, string>) => Promise<void>; onCancel: () => void }) {
   const [files, setFiles] = useState<Record<string, string>>({});
   const [name, setName] = useState(`Report · ${day(new Date().toISOString())}`);
   const [over, setOver] = useState(false);
@@ -99,7 +99,7 @@ export function Create({ onCreate, onCancel }: { onCreate: (name: string, files:
   return (
     <div className="wrap narrow">
       <div className="page-head">
-        <span className="pill-tag">● New report</span>
+        <span className="pill-tag">● New report{company ? ` · ${company}` : ""}</span>
         <h1>Drop in your files</h1>
         <p className="lede">Energy bills, a list of your sites, and any notes or emails. As many as you like. We’ll sort them out and build the report.</p>
       </div>

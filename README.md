@@ -114,7 +114,7 @@ Connect a CSV link (a Google Sheet or any export) or let meters and building sys
 <td valign="top">
 
 **Keeps one model of the company**<br>
-Every report, file and decision joins one picture of the business: sites over time, suppliers, who owns what, who decided and approved, and which methods each figure rests on. New reports start from it.
+Each company is its own space, switched or added from the header. Its reports, files and decisions join one picture of the business: sites over time, suppliers, who owns what, who decided and approved, and which methods each figure rests on. New reports start from it.
 
 </td>
 <td valign="top">

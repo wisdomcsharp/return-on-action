@@ -18,6 +18,7 @@ for _name in (".env.local", ".env"):
 import hashlib  # noqa: E402
 import hmac  # noqa: E402
 import urllib.parse  # noqa: E402
+from typing import Any  # noqa: E402
 
 from fastapi import Body, FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse  # noqa: E402
@@ -108,8 +109,16 @@ def store_delete(id: str, request: Request):
     return {"ok": True}
 
 
+@app.put("/api/store/companies")
+def store_companies(request: Request, companies: list = Body(...)):
+    if not store.enabled():
+        raise HTTPException(404, "Team storage is off")
+    store.save_companies(_team(request), companies)
+    return {"ok": True}
+
+
 @app.put("/api/store/memory")
-def store_memory(request: Request, memory: list = Body(...)):
+def store_memory(request: Request, memory: Any = Body(...)):
     if not store.enabled():
         raise HTTPException(404, "Team storage is off")
     store.save_memory(_team(request), memory)

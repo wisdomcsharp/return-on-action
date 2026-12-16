@@ -49,6 +49,8 @@ export const VERSION = 16; // bump when the agent's output changes, so saved rep
 
 export const MEMORY_KEY = "roa-memory";
 
+export const COMPANIES_KEY = "roa-companies", COMPANY_KEY = "roa-company";
+
 export const SITE_COLOURS = ["#db7a30", "#464668", "#44262c", "#7d9a6a"];
 
 export const ELEC = "#464668", GAS = "#f0b080";
