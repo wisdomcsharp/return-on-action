@@ -1,9 +1,9 @@
 import "./globals.css";
 import type { ReactNode } from "react";
-import { Instrument_Serif, Inter } from "next/font/google";
+import { Noto_Sans } from "next/font/google";
 
-const serif = Instrument_Serif({ subsets: ["latin"], weight: "400", variable: "--serif" });
-const sans = Inter({ subsets: ["latin"], variable: "--sans" });
+// A plain, humanist sans: the enterprise look comes from type, spacing and restraint, not effects.
+const sans = Noto_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--sans" });
 
 export const metadata = {
   title: "Return on Action",
@@ -13,7 +13,7 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en-GB" className={`${serif.variable} ${sans.variable}`}>
+    <html lang="en-GB" className={sans.variable}>
       <body>{children}</body>
     </html>
   );

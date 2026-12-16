@@ -27,12 +27,12 @@ function loginPage(wrong: boolean) {
   return `<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>Return on Action</title>
 <style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#fcfaf6;color:#0d1117;font:15px/1.5 ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif}
-form{background:#fff;border:1px solid #ece4dc;border-radius:20px;padding:30px 32px;width:min(360px,90vw);box-shadow:0 24px 60px rgba(68,38,44,.08);display:grid;gap:14px}
-h1{font:400 30px/1.1 Georgia,serif;margin:0}h1 span{color:#db7a30}p{margin:0;color:#6b6870}
-input{border:1px solid #ece4dc;border-radius:12px;padding:11px 12px;font:inherit}input:focus{outline:0;border-color:#db7a30}
-button{border:0;border-radius:999px;background:#db7a30;color:#fff;font:500 15px inherit;padding:11px;cursor:pointer}
-.err{color:#a6521a;font-size:13.5px}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f7f6f3;color:#0f141a;font:15px/1.5 "Noto Sans",ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif}
+form{background:#fff;border:1px solid #d9d6cf;border-radius:4px;padding:30px 32px;width:min(380px,90vw);display:grid;gap:14px}
+h1{font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-.01em;margin:0}h1 span{color:#e8710a}p{margin:0;color:#4b5563}
+input{border:1px solid #b7b3ab;border-radius:2px;padding:10px 12px;font:inherit}input:focus{outline:2px solid #0b63b5;outline-offset:-1px;border-color:transparent}
+button{border:1px solid #0f141a;border-radius:4px;background:#0f141a;color:#fff;font-size:15px;font-weight:600;font-family:inherit;padding:10px;cursor:pointer}button:hover{background:#2b3440}
+.err{color:#c4320a;font-size:13.5px}
 </style></head><body><form method="post" action="/api/login">
 <h1>Return on Action<span>.</span></h1><p>This demo is private. Enter the password you were sent.</p>
 ${wrong ? '<div class="err">That password didn’t match. Try again.</div>' : ""}
