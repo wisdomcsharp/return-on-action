@@ -55,10 +55,14 @@ class MissingInput(ValueError):
 
 
 def _num(v) -> float:
-    try:
-        return float(str(v or 0).replace(",", "").strip() or 0)
-    except ValueError:
-        return 0.0
+    m = re.search(r"\d+(?:\.\d+)?(?:e\d+)?", str(v or "").replace(",", ""))
+    return float(m.group()) if m else 0.0
+
+
+def _area(v) -> float:
+    """Floor area in m²; anything impossible counts as unknown rather than skewing every figure."""
+    a = 0.0 if str(v or "").strip().startswith("-") else _num(v)
+    return a if a <= 2_000_000 else 0.0
 
 
 # Typical annual use per m² when a site has no bills: CIBSE TM46 (2008) energy benchmarks.
@@ -91,12 +95,14 @@ def ingest(state: State) -> State:
                            "(name and floor area is enough) or a bill export (site, month, and kWh or cost). "
                            "Notes and emails are read alongside those.")
     issues: List[Dict[str, Any]] = []
-    sites = [{"name": " ".join(r["Site"].split()), "type": _site_type(r.get("Type") or r["Site"]), "area": _num(r.get("Floor area (m2)")),
+    sites = [{"name": " ".join(r["Site"].split()), "type": _site_type(r.get("Type") or r["Site"]), "area": _area(r.get("Floor area (m2)")),
               "heating": r.get("Heating", ""), "lighting": r.get("Lighting", ""), "tenure": r.get("Tenure", ""),
               "roof": _num(r.get("Usable roof (m2)")), "notes": r.get("Notes", ""),
               "annual": {"electricity": _num(r.get("Annual electricity (kWh)")), "gas": _num(r.get("Annual gas (kWh)"))},
               "row": {"file": f, "row": n, "raw": ", ".join(v for v in r.values() if v)}}
              for f, text in site_files for n, r in enumerate(read_csv(text), start=2) if r.get("Site", "").strip()]
+    seen_names = set()
+    sites = [x for x in sites if not (x["name"].lower() in seen_names or seen_names.add(x["name"].lower()))]
     if not sites:
         sites = [{"name": n, "type": _site_type(n), "area": 0.0, "heating": "", "lighting": "", "tenure": "", "roof": 0.0,
                   "notes": "", "annual": {}, "row": None} for n in _sites_from_bills(bill_files)]
@@ -115,7 +121,8 @@ def ingest(state: State) -> State:
                 issues.append({"level": "missing", "source": {"file": next(iter(bill_files))},
                                "text": f"{n}: in the bills but not on the sites list, so it was added. Add its floor area, heating and lighting to the sites list."})
     names = [s["name"] for s in sites]
-    records, more = clean_bills(bill_files, names)
+    defaults = {**DEFAULT_ASSUMPTIONS, **(state.get("assumptions") or {})}
+    records, more = clean_bills(bill_files, names, fallback_prices={"electricity": defaults["elec_price"], "gas": defaults["gas_price"]})
     issues += more
 
     # The same month in two files (a monthly export and a quarterly PDF, say): keep one, and say which.

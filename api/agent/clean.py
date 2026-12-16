@@ -36,8 +36,21 @@ _ALIAS = {alias: canon for canon, names in COLUMNS.items() for alias in names}
 
 
 def read_csv(text: str) -> List[Dict[str, str]]:
-    rows = list(csv.DictReader(io.StringIO(text.strip().lstrip("\ufeff"))))
-    return [{_ALIAS.get(" ".join((k or "").lower().split()), (k or "").strip()): (v or "") for k, v in r.items()} for r in rows]
+    text = text.strip().lstrip("\ufeff").replace("\x00", "")
+    first = text.split("\n", 1)[0]
+    delim = max([",", ";", "\t", "|"], key=first.count)  # European exports use ; and some use tabs
+    rows = list(csv.DictReader(io.StringIO(text), delimiter=delim if first.count(delim) else ","))
+    out = []
+    for r in rows:
+        d = {}
+        for k, v in r.items():
+            if k is None:  # more cells than headers (an unquoted "1,234"): keep them in the row text, not as a column
+                continue
+            key = _ALIAS.get(" ".join(k.lower().split()), k.strip())
+            if key not in d or not d[key]:
+                d[key] = v if isinstance(v, str) else ""
+        out.append(d)
+    return out
 
 
 def classify(files: Dict[str, str]):
@@ -46,9 +59,9 @@ def classify(files: Dict[str, str]):
     for name, text in files.items():
         # Sort by content: files read from PDFs, images or Excel keep their own name but hold CSV rows.
         first = text.lstrip("\ufeff").split("\n", 1)[0]
-        rows = read_csv(text) if text.strip() and first.count(",") >= 1 else []
+        rows = read_csv(text) if text.strip() and any(first.count(d) for d in (",", ";", "\t", "|")) else []
         head = set(rows[0].keys()) if rows else set()
-        if not name.lower().endswith(".csv") and "Site" not in head:
+        if not name.lower().endswith((".csv", ".tsv")) and "Site" not in head:
             notes[name] = text
             continue
         if "Site" in head and "Period" in head and head & {"Usage", "Cost (£)"}:
@@ -88,14 +101,25 @@ def parse_period(raw: str) -> Optional[Tuple[int, int]]:
     m = re.fullmatch(r"([A-Za-z]{3})[A-Za-z]*[-\s](\d{2}|\d{4})", s)
     if m and m.group(1).lower() in MONTHS:
         y = int(m.group(2))
-        return (2000 + y if y < 100 else y, MONTHS.index(m.group(1).lower()) + 1)
+        return _ok(2000 + y if y < 100 else y, MONTHS.index(m.group(1).lower()) + 1)
     m = re.fullmatch(r"(\d{4})-(\d{1,2})", s)
     if m:
-        return int(m.group(1)), int(m.group(2))
-    m = re.fullmatch(r"(\d{1,2})/(\d{4})", s)
+        return _ok(int(m.group(1)), int(m.group(2)))
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{4})", s)
     if m:
-        return int(m.group(2)), int(m.group(1))
+        return _ok(int(m.group(2)), int(m.group(1)))
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})", s)   # UK day/month/year
+    if m:
+        y = int(m.group(3))
+        return _ok(2000 + y if y < 100 else y, int(m.group(2)))
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T].*)?", s)          # ISO date
+    if m:
+        return _ok(int(m.group(1)), int(m.group(2)))
     return None
+
+
+def _ok(y: int, m: int) -> Optional[Tuple[int, int]]:
+    return (y, m) if 1 <= m <= 12 and 1990 <= y <= 2100 else None
 
 
 def parse_fuel(raw: str) -> Optional[str]:
@@ -108,22 +132,30 @@ def parse_fuel(raw: str) -> Optional[str]:
 
 
 def parse_money(raw: str) -> Optional[float]:
-    s = raw.replace("£", "").replace(",", "").strip()
-    try:
-        return float(s) if s else None
-    except ValueError:
+    s = (raw or "").replace("£", "").replace(",", "").strip()
+    credit = bool(re.search(r"\bcr\b|credit", s, re.I)) or (s.startswith("(") and s.endswith(")"))
+    m = re.search(r"-?\d+(?:\.\d+)?", s)
+    if not m:
         return None
+    v = float(m.group())
+    return -abs(v) if credit else v
+
+
+# Gas meters often read in therms or cubic metres. 1 therm = 29.3071 kWh; 1 m³ ≈ 11.2 kWh
+# (volume × 1.02264 correction × ~39.5 MJ/m³ calorific value ÷ 3.6), as on UK gas bills.
+TO_KWH = {"kwh": 1.0, "mwh": 1000.0, "gwh": 1e6, "wh": 0.001, "therm": 29.3071, "therms": 29.3071, "m3": 11.2, "m³": 11.2}
 
 
 def to_kwh(usage: str, unit: str) -> Optional[float]:
-    u = usage.replace(",", "").strip()
-    if not u:
+    u = (usage or "").replace(",", "").strip()
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?(?:e\d+)?)\s*([a-zA-Z³]*)", u)
+    if not m:
         return None
-    v = float(u)
-    return v * 1000 if unit.strip().lower() == "mwh" else v
+    unit = (unit or m.group(2) or "kwh").strip().lower()
+    return float(m.group(1)) * TO_KWH.get(unit, 1.0)
 
 
-def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv"):
+def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv", fallback_prices: Optional[Dict[str, float]] = None):
     """texts: one CSV, or {file name: CSV} for several bill exports merged together.
     Returns (records, issues). Every record keeps its source row and what was done to it."""
     records, issues = [], []
@@ -148,6 +180,13 @@ def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv"):
         steps.append(f"Period '{row.get('Period')}' → {MONTH_NAMES[period[1]-1]} {period[0]}")
         fuel = parse_fuel(row.get("Fuel", ""))
         unit = row.get("Unit", "")
+        stated = row.get("Fuel", "").strip()
+        if not fuel and stated:
+            what = "water isn't energy" if "water" in stated.lower() else f"“{stated}” isn't covered yet (electricity and gas only)"
+            if not any(x.get("fuelnote") == (file, stated.lower()) for x in issues):
+                issues.append({"level": "error", "fuelnote": (file, stated.lower()), "source": src,
+                               "text": f"{file}: rows for {stated} skipped; {what}"})
+            continue
         if not fuel:
             hint = f"{unit} {file}".lower()
             fuel = "gas" if re.search(r"gas|therm|m3|m³", hint) else "electricity"
@@ -157,9 +196,18 @@ def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv"):
                 issues.append({"level": "missing", "fuelnote": file, "source": src,
                                "text": f"{file}: no fuel column, so its readings are treated as electricity. Add a Fuel column (electricity or gas) if any are gas."})
         kwh = to_kwh(row.get("Usage", ""), unit)
-        if kwh is not None and unit.strip().lower() == "mwh":
-            steps.append(f"{row['Usage']} MWh → {kwh:,.0f} kWh")
+        if kwh is not None and unit.strip().lower() not in ("", "kwh"):
+            steps.append(f"{row['Usage']} {unit.strip()} → {kwh:,.0f} kWh")
         cost = parse_money(row.get("Cost (£)", ""))
+        if (kwh is not None and kwh < 0) or (cost is not None and cost < 0):
+            issues.append({"level": "error", "text": f"Row {i}: a credit or negative reading for {site}, left out", "source": src})
+            continue
+        if kwh is not None and kwh > 20_000_000:
+            issues.append({"level": "error", "text": f"Row {i}: {kwh:,.0f} kWh in one month for {site} can't be right, left out. Check the unit or the figure.", "source": src})
+            continue
+        if kwh is None and cost is None:
+            issues.append({"level": "error", "text": f"Row {i}: no usage or cost for {site}, skipped", "source": src})
+            continue
         key = (site, period, fuel, kwh, cost)
         if key in seen:
             f0, i0 = seen[key]
@@ -174,8 +222,12 @@ def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv"):
     # Unit prices per fuel tell us when a reading is missing or implausible.
     for fuel in ("electricity", "gas"):
         prices = [r["cost"] / r["kwh"] for r in records if r["fuel"] == fuel and r["kwh"] and r["cost"]]
+        typical = bool(prices)
         if not prices:
-            continue
+            # No bill gives both kWh and cost, so the bills can't tell us a price: use the UK average.
+            if not (fallback_prices or {}).get(fuel) or not any(r["fuel"] == fuel and r["kwh"] is None for r in records):
+                continue
+            prices = [fallback_prices[fuel]]
         p = median(prices)
         for r in records:
             if r["fuel"] != fuel or r["cost"] is None:
@@ -184,13 +236,16 @@ def clean_bills(texts, sites: List[str], file: str = "energy_bills.csv"):
             if r["kwh"] is None:
                 r["kwh"] = r["cost"] / p
                 r["confidence"] = 0.6
-                r["steps"].append(f"No meter read: estimated £{r['cost']:,.2f} ÷ £{p:.3f}/kWh = {r['kwh']:,.0f} kWh")
-                issues.append({"level": "estimated", "text": f"{label}: estimated bill with no reading, usage inferred from cost", "source": r["source"],
+                r["steps"].append(f"No kWh on the bill: £{r['cost']:,.2f} ÷ £{p:.3f}/kWh "
+                                  + ("(the price on your other bills)" if typical else "(UK average business price; no bill gave its own)")
+                                  + f" = {r['kwh']:,.0f} kWh")
+                issues.append({"level": "estimated", "text": f"{label}: no kWh on the bill, usage worked out from the £{r['cost']:,.2f} cost"
+                                                             + ("" if typical else " at the UK average price, so treat it as rough"), "source": r["source"],
                                "key": {"site": r["site"], "month": r["month"], "fuel": fuel}, "kwh": round(r["kwh"]),
                                "ask": {"to": "Energy supplier or bill payer",
                                        "text": f"Hi, the {MONTH_NAMES[r['month']-1]} {fuel} bill for {r['site']} was estimated, with no meter reading. "
                                                f"Could you send the actual reading, or a photo of the meter? We have used about {r['kwh']:,.0f} kWh worked out from the cost for now. Thanks."}})
-            elif not (p / 4 < r["cost"] / r["kwh"] < p * 4):
+            elif r["kwh"] and r["cost"] and not (p / 4 < r["cost"] / r["kwh"] < p * 4):
                 bad = r["kwh"]
                 r["kwh"] = r["cost"] / p
                 r["confidence"] = 0.5

@@ -151,6 +151,11 @@ def analyse(body: dict = Body(default={})):
         return run(files, body.get("feedback"), body.get("assumptions"))
     except MissingInput as e:
         raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:  # never a bare 500: say what happened, and log the detail
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=422, detail=f"Something in these files tripped up the agent ({type(e).__name__}). "
+                                                    "Try removing the last file you added; if that fixes it, send us that file.")
 
 
 @app.post("/api/simulate")

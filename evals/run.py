@@ -157,6 +157,42 @@ check("the same month in two files is counted once, and said", feb["months"] == 
 check("a billed site missing from the sites list is added, not dropped", "Leeds Depot" in [x["name"] for x in mix["sites"]])
 check("a short year is flagged as rough", any("only 1 month" in i["text"] for i in mix["issues"]))
 
+print("Awkward files never break it")
+H = "Site,Period,Fuel,Usage,Unit,Cost (£),Notes\n"
+AWKWARD = {
+    "empty": {"a.csv": ""}, "header only": {"a.csv": H}, "binary": {"a.csv": "\x00\x01\xff junk"},
+    "bad numbers": {"a.csv": H + "HQ,2024-01,gas,abc,kWh,,\nHQ,2024-13,gas,5,kWh,,\nHQ,Q1 2025,gas,5,kWh,,\n"},
+    "credits and zeros": {"a.csv": H + "HQ,2024-01,electricity,-500,kWh,-120,\nHQ,2024-02,electricity,0,kWh,0,\nHQ,2024-03,electricity,1000,kWh,£1,234.56 CR,\n"},
+    "impossible sizes": {"s.csv": "Site,Floor area (m2)\nHQ,-50\nDepot,1e9\n"},
+    "duplicate headers": {"a.csv": "Site,Site,Period,Usage\nHQ,HQ,2024-01,100\n"},
+    "a sentence": {"n.txt": "hello"}, "nothing": {},
+}
+crashed = []
+for label, files in AWKWARD.items():
+    try:
+        run(files, [])
+    except MissingInput:
+        pass
+    except Exception as e:
+        crashed.append(f"{label}: {type(e).__name__}")
+check(f"{len(AWKWARD)} awkward uploads give a report or a plain message, never a crash", not crashed, "; ".join(crashed))
+semi = run({"a.csv": "Site;Period;Fuel;Usage\nHQ;2024-01;electricity;1000\n"}, [])
+check("semicolon-separated exports are read", round(semi["baseline"]["sites"]["HQ"]["electricity"]["kwh"]) == 12000)
+water = run({"a.csv": H + "HQ,2024-01,Water,120,m3,300,\nHQ,2024-01,electricity,1000,kWh,250,\n"}, [])
+check("water bills are left out, not counted as gas", water["baseline"]["sites"]["HQ"]["gas"]["kwh"] == 0 and any("Water" in i["text"] for i in water["issues"]))
+units = run({"a.csv": H + "HQ,2024-01,gas,100,therms,,\n"}, [])
+check("therms are converted to kWh", round(units["baseline"]["sites"]["HQ"]["gas"]["kwh"] / 12) == 2931)
+huge = run({"a.csv": H + "HQ,2024-01,electricity,1e12,kWh,,\nHQ,2024-02,electricity,1000,kWh,,\n"}, [])
+check("an impossible reading is left out and said", huge["baseline"]["total_t"] < 10 and any("can't be right" in i["text"] for i in huge["issues"]))
+cost_only = run({"bill.webp": H + "Head Office,2024-02,electricity,,,23.51,page 1\n"}, [])
+check("a bill with only a cost still gives a report, flagged as rough", cost_only["baseline"]["total_t"] > 0 and any("UK average price" in i["text"] for i in cost_only["issues"]))
+from agent import extract as X  # noqa: E402
+odd = [X.extract("bad.pdf", "JVBERi0=", "application/pdf"), X.extract("x.docx", "UEsDBA==", ""), X.extract("bad.xlsx", "bm90", "")]
+check("damaged or unsupported files get a message, not an error", all(o["mode"] == "none" and o["note"] for o in odd))
+check("odd answers from the model are tidied, not trusted blindly",
+      "1234.0" in next(iter(X._to_files("x.png", {"bills": [{"site": "HQ", "period_end": "Feb 2024", "months": "three", "fuel": "Electric", "kwh": "1,234"}]}).values()))
+      and X._to_files("x.png", {"bills": "nope", "sites": None}) == {})
+
 print("Team storage")
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "api"))
 import store  # noqa: E402
