@@ -188,12 +188,16 @@ npm run setup
 npm run dev
 ```
 
-What each line does:
+<details>
+<summary><b>What each line does</b></summary>
+<br>
 
 - `git clone …` downloads the project into a new folder called `return-on-action`.
 - `cd return-on-action` moves into that folder.
 - `npm run setup` installs everything the app needs, one time only (a minute or two). The Python libraries that read your files and do the analysis go into a private `.venv` folder inside the project, so nothing is installed system-wide. Yellow `warn` lines are normal; only red `error` lines matter.
 - `npm run dev` starts the app. Leave this window open while you use it.
+
+</details>
 
 **3. Open [http://localhost:3000](http://localhost:3000)** in your browser and click **Try with a sample company** to see a full report straight away. Each sample is made up, with a year of deliberately messy data.
 
