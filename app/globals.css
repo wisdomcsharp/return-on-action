@@ -555,3 +555,22 @@ h1, h2, h3, .h, .page-head h1, .report h2, .progress h2 { letter-spacing: -.01em
 .ai-orb b { display: none; }
 .ai-text strong { background: none; color: #fff; -webkit-background-clip: initial; background-clip: initial; animation: none; font-weight: 600; }
 .chip { border-radius: 2px; }
+
+/* Board case: each action expands into what to do and what it achieves. */
+.act-row { cursor: pointer; }
+.act-row:hover td { background: var(--paper); }
+.act-row .chev { display: inline-block; width: 14px; color: var(--muted); transition: transform .15s; }
+.act-row.open .chev { transform: rotate(90deg); }
+.act-row.open td { border-bottom-color: transparent; background: var(--paper); }
+.act-more { display: none; }
+.act-more.open { display: table-row; }
+.act-more td { background: var(--paper); padding: 4px 14px 18px 28px !important; }
+.brief-more { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; text-align: left; white-space: normal; }
+.brief-more .steps { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; }
+.brief-more .steps li { padding-left: 2px; }
+.brief-more .steps li span:first-child { margin-right: 8px; }
+.achieves { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 5px; font-size: 13.5px; }
+.brief-more .why { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.brief-more .risk { margin: 6px 0 0; font-size: 13px; color: var(--accent-deep); }
+@media (max-width: 860px) { .brief-more { grid-template-columns: 1fr; } }
+@media print { .act-more { display: table-row !important; } .act-row .chev { display: none; } }

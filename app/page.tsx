@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Source = { file: string; row?: number; raw?: string };
@@ -9,7 +9,7 @@ type Action = {
   id: string; type: string; name: string; site: string; capex: number; annual_saving: number; npv: number; tonnes: number;
   payback_years: number | null; cost_per_tonne: number | null; selected: boolean; pinned: "on" | "off" | null;
   why: string; risk: string; ev: string; assumption: string; evidence?: EvidenceNote[];
-  next_steps?: { step: string; owner: string }[];
+  next_steps?: { step: string; owner: string }[]; life_years?: number; quoted?: boolean;
 };
 type EvidenceNote = {
   what: string; param: string; unit: string; value: number; basis: "official" | "industry" | "estimate" | "yours";
@@ -440,6 +440,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<{ ev?: string; source?: Source; title?: string } | null>(null);
   const [doc, setDoc] = useState<"board" | "disclosure">("board");
+  const [openAct, setOpenAct] = useState<string | null>(null);
   const [showDecisions, setShowDecisions] = useState(false);
   const [fixing, setFixing] = useState<Need["id"] | null>(null);
   const [asking, setAsking] = useState<number | null>(null);
@@ -678,14 +679,20 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
             <tbody>
               {/* Real cuts first, then the tariffs that only change the reported figure. */}
               {result.scenario.actions.filter((a) => a.selected).sort((a, b) => Number(a.type === "tariff") - Number(b.type === "tariff") || b.tonnes - a.tonnes).map((a) => (
-                <tr key={a.id} className={a.type === "tariff" ? "paper-row" : ""}>
-                  <td>{a.name}</td><td>{a.site}</td><td className="r">{gbp(a.capex)}</td>
+                <Fragment key={a.id}>
+                <tr className={`act-row ${a.type === "tariff" ? "paper-row" : ""} ${openAct === a.id ? "open" : ""}`} onClick={() => setOpenAct(openAct === a.id ? null : a.id)}
+                  aria-expanded={openAct === a.id} tabIndex={0} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setOpenAct(openAct === a.id ? null : a.id))}>
+                  <td><span className="chev">›</span>{a.name}</td><td>{a.site}</td><td className="r">{gbp(a.capex)}</td>
                   <td className={`r ${a.annual_saving < 0 ? "cost" : ""}`}>{a.annual_saving < 0 ? `Costs ${gbp(-a.annual_saving)}` : gbp(a.annual_saving)}</td>
                   <td className="r">{a.payback_years ? `${a.payback_years} yrs` : "—"}</td>
                   <td className="r">{a.type === "tariff"
                     ? <span className="cut paper" title="Lowers reported (market-based) emissions only">−{num(a.tonnes)} t <small>on paper</small></span>
                     : <span className="cut real">−{num(a.tonnes)} t</span>}</td>
                 </tr>
+                <tr className={`act-more ${openAct === a.id ? "open" : ""}`}><td colSpan={6}>
+                  <ActionBrief a={a} total={result.baseline.total_t} horizon={assume.horizon_years} />
+                </td></tr>
+                </Fragment>
               ))}
             </tbody>
             <tfoot>
@@ -779,6 +786,37 @@ const modelName = (id: string) => {
   if (!ver) return id;
   return [`GPT-${ver}`, ...rest.split("-").filter(Boolean).map((w) => (/^(mini|nano)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)))].join(" ");
 };
+
+// One action, spelled out for a board: what to do, who does it, and what it achieves.
+function ActionBrief({ a, total, horizon }: { a: Action; total: number; horizon: number }) {
+  const paper = a.type === "tariff";
+  const share = total ? Math.round((a.tonnes / total) * 1000) / 10 : 0;
+  const achieves: string[] = [
+    paper ? `Lowers reported (market-based) emissions by ${num(a.tonnes)} t a year. The energy used, and real emissions, stay the same.`
+          : `Cuts ${num(a.tonnes)} tCO2e a year: ${share}% of today’s ${num(total)} t.`,
+    a.annual_saving >= 0 ? `Saves ${gbp(a.annual_saving)} a year on energy` + (a.payback_years ? `, paying back the ${gbp(a.capex)} in ${a.payback_years} years.` : ".")
+                         : `Costs ${gbp(-a.annual_saving)} a year extra, with no up-front cost.`,
+    `Over ${horizon} years it is worth ${gbp(Math.abs(a.npv))} ${a.npv >= 0 ? "more than it costs" : "less than it costs"}, in today’s money` + (paper ? ", counting the carbon price on the reported tonnes." : "."),
+    ...(a.life_years ? [`Lasts about ${a.life_years} years.`] : []),
+    ...(a.quoted ? ["The cost is your quote, not an estimate."] : []),
+  ];
+  return (
+    <div className="brief-more">
+      <div>
+        <div className="evid-h">What to do</div>
+        {a.next_steps?.length
+          ? <ol className="steps">{a.next_steps.map((x, i) => <li key={i}><span>{x.step}</span><span className="owner">{x.owner}</span></li>)}</ol>
+          : <p className="muted-p">No steps recorded for this action.</p>}
+      </div>
+      <div>
+        <div className="evid-h">What it achieves</div>
+        <ul className="achieves">{achieves.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        {a.why && <p className="why"><b>Why here:</b> {a.why}</p>}
+        {a.risk && <p className="risk">⚠ {a.risk}</p>}
+      </div>
+    </div>
+  );
+}
 
 function AiBadge({ result }: { result: Result }) {
   const used = result.trace.some((t) => t.mode === "ai");
