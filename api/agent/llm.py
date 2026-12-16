@@ -25,12 +25,15 @@ def json_call(system: str, user: str) -> Optional[Any]:
         if _client is None:
             from openai import OpenAI
             _client = OpenAI()
-        r = _client.chat.completions.create(
-            model=model(),
-            temperature=0,
-            response_format={"type": "json_object"},
-            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-        )
+        args = dict(model=model(), response_format={"type": "json_object"},
+                    messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
+        try:
+            # temperature 0 keeps answers repeatable; newer reasoning models (e.g. gpt-6-astra) reject it.
+            r = _client.chat.completions.create(temperature=0, **args)
+        except Exception as e:
+            if "temperature" not in str(e).lower():
+                raise
+            r = _client.chat.completions.create(**args)
         return json.loads(r.choices[0].message.content or "{}")
     except Exception as e:  # network, quota, bad JSON: fall back to rules
         print(f"[llm] falling back to rules: {e}")

@@ -411,7 +411,7 @@ function ReportView({ report, meta, memory, remember, onChange }: { report: Repo
       <section className="hero">
         <div className="hero-head">
           <button className="back" onClick={() => go("#/")}>← All reports</button>
-          {result.ai ? <span className="chip ai">AI · {result.model}</span> : <span className="chip rules" title="Set OPENAI_API_KEY to switch on the AI steps">Rules only</span>}
+          <AiBadge result={result} />
           {busy && <span className="chip rules">Re-planning…</span>}
         </div>
         <div className="hero-line">
@@ -632,6 +632,28 @@ function Assumptions({ assume, meta, bills, used, onChange }: { assume: any; met
       </div>
     </div>
   );
+}
+
+// "gpt-6-astra" → "GPT-6 Astra", "gpt-4.1-mini" → "GPT-4.1 mini": always the model that actually ran.
+const modelName = (id: string) => {
+  const [, ver, rest] = id.match(/^gpt-([\d.o]+)-?(.*)$/i) || [];
+  if (!ver) return id;
+  return [`GPT-${ver}`, ...rest.split("-").filter(Boolean).map((w) => (/^(mini|nano)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)))].join(" ");
+};
+
+function AiBadge({ result }: { result: Result }) {
+  const used = result.trace.some((t) => t.mode === "ai");
+  if (used && result.model) {
+    return (
+      <span className="ai-badge" title={`AI steps: ${result.trace.filter((t) => t.mode === "ai").map((t) => STEP_NAMES[t.node]).join(", ")}. Every number it wrote was checked against the data.`}>
+        <span className="ai-orb" aria-hidden><i /><b /><b /><b /></span>
+        <span className="ai-text">Analysed by <strong>{modelName(result.model)}</strong></span>
+      </span>
+    );
+  }
+  return result.ai
+    ? <span className="chip rules offline" title="The AI didn’t answer this time, so the rules did the work. Numbers are the same either way."><i className="off-dot" />AI unavailable · rules used</span>
+    : <span className="chip rules offline" title="No AI key is set. Everything still works on rules; numbers are the same either way."><i className="off-dot" />AI offline</span>;
 }
 
 function Stat({ big, small, accent }: { big: string; small: string; accent?: boolean }) {
